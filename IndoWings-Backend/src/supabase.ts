@@ -64,28 +64,6 @@ export async function verifySupabaseConnection(): Promise<void> {
     throw new Error(configurationError || 'SUPABASE_URL is missing from IndoFleet-Backend/.env.');
   }
 
-  const healthUrl = `${supabaseUrl}/rest/v1/`;
-  try {
-    await fetch(healthUrl, {
-      headers: anonKey ? { apikey: anonKey, Authorization: `Bearer ${anonKey}` } : {},
-      signal: AbortSignal.timeout(10000)
-    });
-  } catch (error) {
-    const cause = error instanceof Error && 'cause' in error ? error.cause : undefined;
-    const causeCode = cause && typeof cause === 'object' && 'code' in cause ? String(cause.code) : '';
-    const detail =
-      causeCode === 'ENOTFOUND'
-        ? `DNS could not find ${new URL(supabaseUrl).hostname}. Check that the project URL was copied correctly and the Supabase project is active.`
-        : causeCode === 'ECONNREFUSED'
-          ? `Connection to ${new URL(supabaseUrl).hostname} was refused.`
-          : causeCode === 'ETIMEDOUT' || causeCode === 'UND_ERR_CONNECT_TIMEOUT'
-            ? `Connection to ${new URL(supabaseUrl).hostname} timed out.`
-            : error instanceof Error
-              ? error.message
-              : String(error);
-    throw new Error(`Cannot reach Supabase at ${healthUrl}: ${detail}`);
-  }
-
   if (configurationError) {
     throw new Error(configurationError);
   }
@@ -111,21 +89,68 @@ export async function verifySupabaseConnection(): Promise<void> {
     { table: 'otp_challenges', columns: 'id,destination_hash,otp_hash,purpose,challenge_data,expires_at,consumed_at' },
     { table: 'dispatch_history', columns: 'id,order_id,client_id,client_name,drone_id,drone_model,dispatcher_id,dispatcher_name,dispatcher_role,status,otp_verified,dispatched_at' }
   ];
-  const checks = await Promise.all(
-    requiredSchema.map(async ({ table, columns }) => {
-      const { error } = await client().from(table).select(columns).limit(0);
-      return { table, columns, error };
-    })
-  );
-  const failed = checks.find((check) => check.error);
-  if (failed?.error) {
-    const message = failed.error.message;
-    if (/fetch failed|network|timeout/i.test(message)) {
-      throw new Error(`Supabase responded to the network check, but the database request failed: ${message}. Check the service-role key and project API settings.`);
+
+  const healthUrl = `${supabaseUrl}/rest/v1/`;
+  const maxAttempts = 6;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const healthRes = await fetch(healthUrl, {
+        headers: anonKey ? { apikey: anonKey, Authorization: `Bearer ${anonKey}` } : {},
+        signal: AbortSignal.timeout(10000)
+      });
+      if (healthRes.status >= 500) {
+        throw new Error(`Supabase returned HTTP ${healthRes.status} (project may be waking from hibernation)`);
+      }
+
+      const checks = await Promise.all(
+        requiredSchema.map(async ({ table, columns }) => {
+          const { error } = await client().from(table).select(columns).limit(0);
+          return { table, columns, error };
+        })
+      );
+      const failed = checks.find((check) => check.error);
+      if (failed?.error) {
+        const message = failed.error.message;
+        const isTransient = /526|502|503|504|hibernation|<!DOCTYPE html>|fetch failed|network|timeout/i.test(message);
+        if (isTransient && attempt < maxAttempts) {
+          console.warn(`[startup] Supabase waking up (attempt ${attempt}/${maxAttempts}), retrying in 5s...`);
+          await new Promise((r) => setTimeout(r, 5000));
+          continue;
+        }
+        if (/fetch failed|network|timeout/i.test(message)) {
+          throw new Error(`Supabase responded to the network check, but the database request failed: ${message}. Check the service-role key and project API settings.`);
+        }
+        throw new Error(`Supabase schema check failed for ${failed.table} (${failed.columns}): ${message}`);
+      }
+
+      console.log('Supabase connection and delivery schema verified:', supabaseUrl);
+      return;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const isTransient = /526|502|503|504|hibernation|<!DOCTYPE html>|HTTP 5\d\d|fetch failed|timeout|ETIMEDOUT|ECONNRESET/i.test(msg);
+      if (isTransient && attempt < maxAttempts) {
+        console.warn(`[startup] Supabase not ready yet (attempt ${attempt}/${maxAttempts}): ${msg}. Retrying in 5s...`);
+        await new Promise((r) => setTimeout(r, 5000));
+        continue;
+      }
+
+      const cause = error instanceof Error && 'cause' in error ? error.cause : undefined;
+      const causeCode = cause && typeof cause === 'object' && 'code' in cause ? String(cause.code) : '';
+      if (causeCode) {
+        const detail =
+          causeCode === 'ENOTFOUND'
+            ? `DNS could not find ${new URL(supabaseUrl).hostname}. Check that the project URL was copied correctly and the Supabase project is active.`
+            : causeCode === 'ECONNREFUSED'
+              ? `Connection to ${new URL(supabaseUrl).hostname} was refused.`
+              : causeCode === 'ETIMEDOUT' || causeCode === 'UND_ERR_CONNECT_TIMEOUT'
+                ? `Connection to ${new URL(supabaseUrl).hostname} timed out.`
+                : msg;
+        throw new Error(`Cannot reach Supabase at ${healthUrl}: ${detail}`);
+      }
+      throw error instanceof Error ? error : new Error(msg);
     }
-    throw new Error(`Supabase schema check failed for ${failed.table} (${failed.columns}): ${message}`);
   }
-  console.log('Supabase connection and delivery schema verified:', supabaseUrl);
 }
 
 function assertSuccess(operation: string, error: { message: string } | null): void {
