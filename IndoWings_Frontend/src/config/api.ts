@@ -2,11 +2,18 @@ const env = (import.meta as any).env || {};
 const rawEnvUrl = env.VITE_API_BASE_URL;
 
 function resolveApiBaseUrl(): string {
+  const isBrowser = typeof window !== 'undefined' && Boolean(window.location);
+  const isLocalHost = isBrowser && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
   if (rawEnvUrl && rawEnvUrl.trim()) {
-    return rawEnvUrl.trim().replace(/\/+$/, '');
+    const clean = rawEnvUrl.trim().replace(/\/+$/, '');
+    const envPointsToLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(clean);
+    if (!envPointsToLocal || isLocalHost) {
+      return clean;
+    }
   }
 
-  if (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+  if (isBrowser && !isLocalHost) {
     return window.location.origin;
   }
 
