@@ -49,8 +49,3 @@
 2. **Local Direct Build:** `IndoFleet_PilotApp/android/app/build/outputs/apk/release/app-release.apk`
 3. **Web Portal Direct Download:** `/api/delivery/download-apk`
 4. **Local Release Archive:** `releases/IndoFleet_Delivery_latest.apk` & `releases/IndoFleet_Delivery_v1.2.6.apk`
-5. https://indo-wings-zeta.vercel.app/
-https://mater.agency/
-https://kononenkogroup.com/
-https://hyperspeed.agency/
-https://lino.eu/
