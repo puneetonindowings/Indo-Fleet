@@ -423,8 +423,9 @@ router.post('/auth/verify-password-and-send-otp', otpLimiter, async (req, res) =
   }
 
   if (isEmail && !emailSentSuccessfully) {
+    console.error(`[auth] OTP email delivery failed for ${user.email || cleanEmail}: ${emailDeliveryError}`);
     res.status(502).json({
-      error: `Verification code could not be sent to ${user.email || cleanEmail}. ${emailDeliveryError || 'Please check your email address or network connection.'}`,
+      error: `Unable to send verification code to ${maskEmail(user.email || cleanEmail)} right now. Please try again in a moment or contact support.`,
       email_failed: true
     });
     return;
@@ -530,8 +531,9 @@ router.post('/auth/send-otp', otpLimiter, async (req, res) => {
     }
 
     if (!sent) {
+      console.error(`[auth] Send OTP failed for ${cleanEmail}: ${mailErr}`);
       res.status(502).json({
-        error: `Could not send verification code to ${cleanEmail}. ${mailErr || 'Please check your email address or network connection.'}`,
+        error: `Unable to send verification code to ${maskEmail(cleanEmail)} right now. Please try again in a moment or contact support.`,
         email_failed: true
       });
       return;
@@ -1028,8 +1030,9 @@ router.post('/admin/resend-credentials-email', async (req, res) => {
   }
 
   if (!emailSent) {
+    console.error(`[admin] Resend credentials email failed for ${user.email}: ${emailError}`);
     res.status(502).json({
-      error: `Could not send email to ${user.email}. ${emailError || 'Please check SMTP settings or email address.'}`,
+      error: `Could not send email to ${user.email} right now. Please try again shortly or verify mail configuration.`,
       emailSent: false
     });
     return;
