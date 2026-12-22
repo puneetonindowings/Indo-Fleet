@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { MapPin, Package, Check, Clock, Loader2, AlertCircle, AlertTriangle, Pause, Search, Truck, Phone, Mail, ChevronRight } from 'lucide-react';
 import { API_BASE_URL } from '../config/api';
-import { CustomerOrderLiveMap } from '../components/CustomerOrderLiveMap';
+import { CustomerOrderLiveMap, type LiveMapDriverPin } from '../components/CustomerOrderLiveMap';
 
 interface TrackOrderPageProps {
   onNavigate: (page: string) => void;
@@ -33,18 +33,18 @@ const STATUS_LABELS: Record<string, string> = {
   failed: 'Failed'
 };
 
+const getOrderIdFromUrl = (): string => {
+  if (typeof window === 'undefined') return '';
+  const params = new URLSearchParams(window.location.search);
+  return params.get('orderId') || params.get('id') || '';
+};
+
 export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({ onNavigate, initialOrderId, onOpenFeedback }) => {
-  const [orderId, setOrderId] = useState(() => {
-    if (initialOrderId) return initialOrderId;
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const q = params.get('id');
-      if (q) return q;
-    }
-    return '';
-  });
+  const [orderId, setOrderId] = useState(() => initialOrderId || getOrderIdFromUrl());
 
   const [order, setOrder] = useState<any>(null);
+  const [orderTrips, setOrderTrips] = useState<any[]>([]);
+  const [selectedTripPinKey, setSelectedTripPinKey] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [searched, setSearched] = useState(false);
@@ -56,22 +56,17 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({ onNavigate, init
     setResendingOtp(true);
     setOtpSentNotice('');
     try {
+      const token = localStorage.getItem('iw_delivery_token') || localStorage.getItem('iw_token') || '';
       const res = await fetch(`${API_BASE_URL}/api/delivery/orders/${encodeURIComponent(targetOrderId)}/resend-customer-otp`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' }
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        }
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        setOtpSentNotice(`✓ OTP sent to ${data.sent_to || 'your registered email'}!`);
-        if (data.otp && order) {
-          setOrder({
-            ...order,
-            delivery_data: {
-              ...(order.delivery_data || {}),
-              customer_delivery_otp: data.otp
-            }
-          });
-        }
+        setOtpSentNotice(data.message || 'PIN sent to your registered contact.');
       } else {
         setOtpSentNotice(data.error || 'Failed to send OTP. Please try again.');
       }
@@ -85,6 +80,22 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({ onNavigate, init
 
   React.useEffect(() => {
     if (!order || ['delivered', 'cancelled', 'failed'].includes(order.status)) return;
+    const token = localStorage.getItem('iw_delivery_token') || localStorage.getItem('iw_token') || '';
+    const fetchTrips = () => {
+      if (!token) return;
+      fetch(`${API_BASE_URL}/api/delivery/orders/${encodeURIComponent(order.id)}/trips`, {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.success && Array.isArray(data.trips)) {
+            setOrderTrips(data.trips);
+            setSelectedTripPinKey((prev) => prev || (data.trips[0] ? `trip:${data.trips[0].id}` : ''));
+          }
+        })
+        .catch(() => {});
+    };
+    fetchTrips();
     const interval = setInterval(() => {
       fetch(`${API_BASE_URL}/api/delivery/orders/${order.id}`)
         .then((r) => (r.ok ? r.json() : null))
@@ -100,9 +111,65 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({ onNavigate, init
           }
         })
         .catch(() => {});
+      fetchTrips();
     }, 4000);
     return () => clearInterval(interval);
   }, [order?.id, order?.status]);
+
+  const customerTripPins: LiveMapDriverPin[] = React.useMemo(() => {
+    return orderTrips.map((t: any) => ({
+      pin_key: `trip:${t.id}`,
+      order_id: t.order_id,
+      order_number: order?.order_number || order?.id,
+      trip_id: t.id,
+      trip_number: t.trip_number,
+      driver_id: t.assigned_driver_id,
+      driver_name: t.assigned_driver_name || `Driver ${t.trip_number}`,
+      driver_phone: t.assigned_driver_phone || '',
+      vehicle_id: t.vehicle_id || '',
+      is_team_lead: Boolean(t.is_team_lead),
+      serial_range_label: t.serial_range_label || '',
+      drone_count: Array.isArray(t.drone_ids) ? t.drone_ids.length : 0,
+      status: t.status,
+      latitude: t.latitude ?? null,
+      longitude: t.longitude ?? null,
+      speed_kmh: t.speed_kmh ?? 0,
+      heading_deg: t.heading_deg ?? 0,
+      battery_pct: t.battery_pct ?? null,
+      last_location_updated_at: t.last_location_updated_at || null,
+      location_is_live: Boolean(t.location_is_live)
+    }));
+  }, [orderTrips, order?.id, order?.order_number]);
+
+  const activeMapOrder = React.useMemo(() => {
+    if (!order || orderTrips.length === 0) return order;
+    const selectedTrip = orderTrips.find((t: any) => `trip:${t.id}` === selectedTripPinKey) || orderTrips[0];
+    if (!selectedTrip) return order;
+    return {
+      ...order,
+      trip_id: selectedTrip.id,
+      trip_number: selectedTrip.trip_number,
+      serial_range_label: selectedTrip.serial_range_label || '',
+      pilot_assigned: selectedTrip.assigned_driver_name || order.pilot_assigned,
+      pilot_phone: selectedTrip.assigned_driver_phone || order.pilot_phone,
+      vehicle_id: selectedTrip.vehicle_id || order.vehicle_id,
+      status: selectedTrip.status || order.status,
+      ...(selectedTrip.latitude !== null && selectedTrip.latitude !== undefined && selectedTrip.longitude !== null && selectedTrip.longitude !== undefined
+        ? {
+            latitude: selectedTrip.latitude,
+            longitude: selectedTrip.longitude,
+            current_lat: selectedTrip.latitude,
+            current_lng: selectedTrip.longitude,
+            pilot_lat: selectedTrip.latitude,
+            pilot_lng: selectedTrip.longitude,
+            last_known_location: `${selectedTrip.latitude}, ${selectedTrip.longitude}`
+          }
+        : {}),
+      speed_kmh: selectedTrip.speed_kmh ?? order.speed_kmh,
+      last_location_updated_at: selectedTrip.last_location_updated_at || order.last_location_updated_at,
+      location_is_live: Boolean(selectedTrip.location_is_live)
+    };
+  }, [order, orderTrips, selectedTripPinKey]);
 
   const handleSearch = async (e?: React.FormEvent, customId?: string) => {
     e?.preventDefault();
@@ -138,7 +205,7 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({ onNavigate, init
       localStorage.removeItem('iw_last_order_id');
     } catch {}
 
-    const queryId = initialOrderId || (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('id') : null);
+    const queryId = initialOrderId || getOrderIdFromUrl();
     if (queryId && queryId.trim()) {
       handleSearch(undefined, queryId);
     }
@@ -241,7 +308,72 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({ onNavigate, init
                   {order.drone_model || '700RPAV Unit'}
                 </span>
               </div>
-              <CustomerOrderLiveMap order={order} className="h-[420px] sm:h-[480px] lg:h-[520px]" />
+              <CustomerOrderLiveMap
+                order={activeMapOrder || order}
+                driverPins={customerTripPins}
+                selectedPinKey={selectedTripPinKey}
+                onSelectPin={(pinKey) => setSelectedTripPinKey(pinKey)}
+                className="h-[420px] sm:h-[480px] lg:h-[520px]"
+              />
+
+              {orderTrips.length > 0 && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">
+                      Delivery Trucks ({orderTrips.length})
+                    </h4>
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      Click any truck to track live on map
+                    </span>
+                  </div>
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {orderTrips.map((trip: any) => {
+                      const key = `trip:${trip.id}`;
+                      const isSelected = selectedTripPinKey === key;
+                      const mapsUrl = trip.latitude != null && trip.longitude != null
+                        ? `https://www.google.com/maps?q=${Number(trip.latitude).toFixed(6)},${Number(trip.longitude).toFixed(6)}`
+                        : '';
+                      return (
+                        <div
+                          key={trip.id}
+                          onClick={() => setSelectedTripPinKey(key)}
+                          className={`rounded-xl border p-3 cursor-pointer transition-all ${
+                            isSelected ? 'border-[#5a00b8] bg-purple-50/70 ring-1 ring-[#5a00b8]/20' : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-black text-slate-900">
+                              Truck #{trip.trip_number} {trip.is_team_lead ? '(TL)' : ''}
+                            </span>
+                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700">
+                              {trip.status}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 mt-1 font-medium">
+                            {trip.assigned_driver_name || 'Driver'}
+                            {trip.vehicle_id ? ` · ${trip.vehicle_id}` : ''}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            {Array.isArray(trip.drone_ids) ? trip.drone_ids.length : 0} unit(s)
+                            {trip.serial_range_label ? ` · ${trip.serial_range_label}` : ''}
+                          </p>
+                          {mapsUrl && (
+                            <a
+                              href={mapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-block mt-1.5 text-[10px] font-bold text-blue-600 hover:underline"
+                            >
+                              Open exact location in Google Maps ↗
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
             {order.status !== 'delivered' && order.status !== 'cancelled' && (
               <div className="bg-gradient-to-r from-purple-50 to-indigo-50 border-2 border-purple-300 rounded-2xl p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 my-3">
@@ -250,24 +382,19 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({ onNavigate, init
                     <Check className="w-5 h-5" />
                   </div>
                   <div>
-                    <p className="text-xs font-black uppercase tracking-wider text-purple-950">Your Secure Delivery Handover PIN</p>
-                    <p className="text-xs text-slate-500 mt-0.5">Please share this 6-digit PIN with your delivery partner upon arrival</p>
+                    <p className="text-xs font-black uppercase tracking-wider text-purple-950">Secure Delivery Handover PIN</p>
+                    <p className="text-xs text-slate-500 mt-0.5">The PIN is sent to your registered contact and is never shown on this public tracking page.</p>
                     {otpSentNotice && <p className="text-xs font-bold text-emerald-700 mt-1">{otpSentNotice}</p>}
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
-                  {order.delivery_data?.customer_delivery_otp ? (
-                    <div className="bg-[#5a00b8] text-white px-5 py-2.5 rounded-xl font-mono text-2xl font-black tracking-widest text-center shadow-md">
-                      {order.delivery_data.customer_delivery_otp}
-                    </div>
-                  ) : null}
                   <button
                     type="button"
                     onClick={() => handleResendCustomerOtp(order.id)}
                     disabled={resendingOtp}
                     className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-[#5a00b8] border border-purple-200 hover:bg-purple-100/50 transition-colors cursor-pointer shrink-0"
                   >
-                    {resendingOtp ? 'Sending...' : 'Resend to Email'}
+                    {resendingOtp ? 'Sending...' : 'Resend PIN'}
                   </button>
                 </div>
               </div>

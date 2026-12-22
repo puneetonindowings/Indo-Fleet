@@ -33,10 +33,10 @@ function ensureMediaDir() {
 }
 
 /**
- * Saves a base64 image or video to disk and returns a clean relative URL.
+ * Saves a base64 image, video, or audio clip to disk and returns a clean relative URL.
  * If input is already an HTTP URL or clean relative URL, returns it unchanged.
  */
-export function saveMedia(raw: string, type: 'image' | 'video' = 'image', originalName?: string): string {
+export function saveMedia(raw: string, type: 'image' | 'video' | 'audio' = 'image', originalName?: string): string {
   if (!raw || typeof raw !== 'string') return '';
   const trimmed = raw.trim();
 
@@ -53,15 +53,22 @@ export function saveMedia(raw: string, type: 'image' | 'video' = 'image', origin
     try {
       ensureMediaDir();
       let buffer: Buffer;
-      let detectedExt = type === 'video' ? 'mp4' : 'jpg';
+      let detectedExt = type === 'video' ? 'mp4' : type === 'audio' ? 'm4a' : 'jpg';
 
       if (isDataUri) {
-        const matches = trimmed.match(/^data:([A-Za-z-+\/0-9.]+);base64,(.+)$/);
-        const mime = matches ? matches[1] : (type === 'video' ? 'video/mp4' : 'image/jpeg');
+        const matches = trimmed.match(/^data:([A-Za-z-+\/0-9.]+)(?:;[^,]*)?;base64,(.+)$/);
+        const mime = (matches ? matches[1] : (type === 'video' ? 'video/mp4' : type === 'audio' ? 'audio/mp4' : 'image/jpeg')).toLowerCase();
         const base64Content = matches ? matches[2] : trimmed.replace(/^data:[^,]+,/, '');
         buffer = Buffer.from(base64Content, 'base64');
 
-        if (mime.includes('png')) detectedExt = 'png';
+        if (mime.startsWith('audio/') || type === 'audio') {
+          if (mime.includes('webm')) detectedExt = 'weba';
+          else if (mime.includes('ogg')) detectedExt = 'ogg';
+          else if (mime.includes('mpeg') || mime.includes('mp3')) detectedExt = 'mp3';
+          else if (mime.includes('wav')) detectedExt = 'wav';
+          else if (mime.includes('aac')) detectedExt = 'aac';
+          else detectedExt = 'm4a';
+        } else if (mime.includes('png')) detectedExt = 'png';
         else if (mime.includes('webp')) detectedExt = 'webp';
         else if (mime.includes('mp4')) detectedExt = 'mp4';
         else if (mime.includes('webm')) detectedExt = 'webm';
@@ -72,7 +79,7 @@ export function saveMedia(raw: string, type: 'image' | 'video' = 'image', origin
         } else if (buffer[0] === 0xff && buffer[1] === 0xd8) {
           detectedExt = 'jpg';
         } else if (buffer.toString('utf8', 4, 8) === 'ftyp') {
-          detectedExt = 'mp4';
+          detectedExt = type === 'audio' ? 'm4a' : 'mp4';
         }
       }
 
@@ -120,6 +127,12 @@ export function resolveMedia(filename: string): {
         else if (ext === '.webp') mimeType = 'image/webp';
         else if (ext === '.mp4') mimeType = 'video/mp4';
         else if (ext === '.webm') mimeType = 'video/webm';
+        else if (ext === '.weba') mimeType = 'audio/webm';
+        else if (ext === '.m4a') mimeType = 'audio/mp4';
+        else if (ext === '.ogg') mimeType = 'audio/ogg';
+        else if (ext === '.mp3') mimeType = 'audio/mpeg';
+        else if (ext === '.wav') mimeType = 'audio/wav';
+        else if (ext === '.aac') mimeType = 'audio/aac';
         else if (ext === '.svg') mimeType = 'image/svg+xml';
 
         return { exists: true, filePath: candidatePath, mimeType };

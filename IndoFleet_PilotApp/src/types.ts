@@ -9,6 +9,8 @@ export interface UserProfile {
   dl_id?: string;
   employee_id?: string;
   vehicle_id?: string;
+  is_team_lead?: boolean;
+  team_lead_id?: string | null;
   must_change_password?: boolean;
   status: string;
   created_at?: string;
@@ -78,6 +80,8 @@ export interface DeliveryOrder {
   pod_photo?: string;
   delivery_notes?: string;
   inspection_id?: string;
+  post_delivery_inspection?: Record<string, any>;
+  delivery_person_inspection?: Record<string, any>;
   delivery_data?: Record<string, any>;
   created_at: string;
 }
@@ -113,6 +117,45 @@ export interface TelemetryStats {
   lastError: string | null;
 }
 
+export interface TeamMember {
+  id: string;
+  name: string;
+  phone?: string;
+  vehicle_id?: string;
+  is_team_lead?: boolean;
+  is_self?: boolean;
+}
+
+export interface DeliveryTrip {
+  id: string;
+  order_id: string;
+  order_number?: string;
+  trip_number: number;
+  assigned_driver_id: string;
+  assigned_driver_name?: string;
+  assigned_driver_phone?: string;
+  vehicle_id?: string;
+  is_team_lead?: boolean;
+  drone_ids: string[];
+  serial_range_label?: string;
+  status: 'assigned' | 'in-transit' | 'delayed' | 'arrived' | 'delivered' | 'cancelled' | string;
+  inspected_drone_ids?: string[];
+  hub_inspected_drone_ids?: string[];
+  latitude?: number | null;
+  longitude?: number | null;
+  speed_kmh?: number;
+  heading_deg?: number;
+  battery_pct?: number | null;
+  last_location_updated_at?: string | null;
+  location_is_live?: boolean;
+  customer_name?: string;
+  customer_phone?: string;
+  pickup_address?: string;
+  drop_address?: string;
+  drop_lat?: number | null;
+  drop_lng?: number | null;
+}
+
 export interface PilotTelemetryPayload {
   order_id: string;
   latitude: number;
@@ -122,6 +165,5 @@ export interface PilotTelemetryPayload {
   heading?: number;
   accuracy?: number;
   battery_pct?: number;
-  pilot_id?: string;
   timestamp?: string;
 }

@@ -21,7 +21,7 @@ import {
   AlertCircle,
   Clock
 } from 'lucide-react';
-import { CustomerOrderLiveMap } from '../components/CustomerOrderLiveMap';
+import { CustomerOrderLiveMap, type LiveMapDriverPin } from '../components/CustomerOrderLiveMap';
 import { DeliveryUser } from '../types';
 import { API_BASE_URL } from '../config/api';
 
@@ -31,8 +31,33 @@ interface DeliveryTrackingModuleProps {
   onLogout?: () => void;
 }
 
+const TRACKABLE_STATUSES = new Set([
+  'assigned',
+  'in-flight',
+  'in-transit',
+  'taking-off',
+  'approaching',
+  'out-for-delivery'
+]);
+
+const getTrackingDriverKey = (order: any): string => String(
+  order?.assigned_pilot_id ||
+  order?.pilot_id ||
+  order?.pilot_email ||
+  order?.pilot_phone ||
+  order?.pilot_assigned ||
+  order?.assigned_partner ||
+  ''
+).trim().toLowerCase();
+
+const getTrackingDriverName = (order: any): string =>
+  order?.pilot_assigned || order?.pilot_name || order?.assigned_partner || order?.assigned_pilot_id || order?.pilot_id || '';
+
 export const DeliveryTrackingModule: React.FC<DeliveryTrackingModuleProps> = () => {
   const [orders, setOrders] = useState<any[]>([]);
+  const [activeOrders, setActiveOrders] = useState<any[]>([]);
+  const [livePins, setLivePins] = useState<LiveMapDriverPin[]>([]);
+  const [selectedPinKey, setSelectedPinKey] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
@@ -53,6 +78,31 @@ export const DeliveryTrackingModule: React.FC<DeliveryTrackingModuleProps> = () 
   const [manageError, setManageError] = useState('');
   const [manageSuccess, setManageSuccess] = useState('');
 
+  const activeDrivers = useMemo(() => {
+    const driversByKey = new globalThis.Map<string, any>();
+    for (const order of activeOrders) {
+      if (!TRACKABLE_STATUSES.has(String(order.status || '').toLowerCase())) continue;
+      const key = getTrackingDriverKey(order);
+      if (!key) continue;
+
+      const current = driversByKey.get(key);
+      const orderUpdatedAt = Date.parse(order.last_location_updated_at || order.updated_at || order.created_at || '') || 0;
+      const currentUpdatedAt = current
+        ? Date.parse(current.last_location_updated_at || current.updated_at || current.created_at || '') || 0
+        : -1;
+      if (!current || orderUpdatedAt > currentUpdatedAt) driversByKey.set(key, order);
+    }
+
+    return Array.from(driversByKey.entries())
+      .map(([key, order]) => ({ key, order, name: getTrackingDriverName(order) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [activeOrders]);
+
+  const selectedDriverKey = getTrackingDriverKey(selectedOrder);
+  const selectedActiveDriverKey = activeDrivers.some(driver => driver.key === selectedDriverKey)
+    ? selectedDriverKey
+    : '';
+
   const fetchOrders = async () => {
     try {
       setRefreshing(true);
@@ -63,16 +113,24 @@ export const DeliveryTrackingModule: React.FC<DeliveryTrackingModuleProps> = () 
       if (res.ok) {
         const data = await res.json();
         const list = data.orders || [];
+        const activeList = Array.isArray(data.active_orders)
+          ? data.active_orders
+          : list.filter((order: any) => TRACKABLE_STATUSES.has(String(order.status || '').toLowerCase()));
+        const latestOrdersById = new globalThis.Map<string, any>();
+        list.forEach((order: any) => latestOrdersById.set(String(order.id), order));
+        activeList.forEach((order: any) => latestOrdersById.set(String(order.id), order));
+        const latestOrders = Array.from(latestOrdersById.values());
         setOrders(list);
-        if (list.length > 0) {
+        setActiveOrders(activeList);
+        if (latestOrders.length > 0) {
           setSelectedOrder((prev: any) => {
-            if (!prev) return list[0];
-            const updated = list.find((o: any) => o.id === prev.id);
+            if (!prev) return activeList.find((order: any) => getTrackingDriverKey(order)) || latestOrders[0];
+            const updated = latestOrders.find((o: any) => o.id === prev.id);
             return updated || prev;
           });
           setFullScreenOrder((prev: any) => {
             if (!prev) return null;
-            const updated = list.find((o: any) => o.id === prev.id);
+            const updated = latestOrders.find((o: any) => o.id === prev.id);
             return updated || prev;
           });
         }
@@ -85,11 +143,78 @@ export const DeliveryTrackingModule: React.FC<DeliveryTrackingModuleProps> = () 
     }
   };
 
+  const fetchLivePins = async () => {
+    try {
+      const token = localStorage.getItem('iw_delivery_token') || '';
+      const res = await fetch(`${API_BASE_URL}/api/delivery/tracking/live`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const pins: LiveMapDriverPin[] = Array.isArray(data.pins) ? data.pins : [];
+        setLivePins(pins);
+      }
+    } catch {
+      // Keep last known positions silently on transient network blip
+    }
+  };
+
   useEffect(() => {
     fetchOrders();
-    const interval = setInterval(fetchOrders, 3000);
-    return () => clearInterval(interval);
+    fetchLivePins();
+    const gpsInterval = setInterval(fetchLivePins, 4000);
+    const ordersInterval = setInterval(fetchOrders, 30000);
+    return () => {
+      clearInterval(gpsInterval);
+      clearInterval(ordersInterval);
+    };
   }, []);
+
+  const mapOrderWithLivePin = useMemo(() => {
+    if (!selectedOrder) return null;
+    const activePin =
+      livePins.find((p) => p.pin_key === selectedPinKey && p.order_id === selectedOrder.id) ||
+      livePins.find((p) => p.order_id === selectedOrder.id);
+    if (!activePin) return selectedOrder;
+    return {
+      ...selectedOrder,
+      trip_id: activePin.trip_id || undefined,
+      trip_number: activePin.trip_number || undefined,
+      serial_range_label: activePin.serial_range_label || selectedOrder.serial_range_label,
+      pilot_assigned: activePin.driver_name || selectedOrder.pilot_assigned,
+      pilot_phone: activePin.driver_phone || selectedOrder.pilot_phone,
+      vehicle_id: activePin.vehicle_id || selectedOrder.vehicle_id,
+      status: activePin.status || selectedOrder.status,
+      ...(activePin.latitude !== null && activePin.longitude !== null
+        ? {
+            latitude: activePin.latitude,
+            longitude: activePin.longitude,
+            current_lat: activePin.latitude,
+            current_lng: activePin.longitude,
+            pilot_lat: activePin.latitude,
+            pilot_lng: activePin.longitude,
+            last_known_location: `${activePin.latitude}, ${activePin.longitude}`
+          }
+        : {}),
+      speed_kmh: activePin.speed_kmh ?? selectedOrder.speed_kmh,
+      heading_deg: activePin.heading_deg ?? selectedOrder.heading_deg,
+      battery_pct: activePin.battery_pct ?? selectedOrder.battery_pct,
+      last_location_updated_at: activePin.last_location_updated_at || selectedOrder.last_location_updated_at,
+      location_is_live: activePin.location_is_live ?? selectedOrder.location_is_live,
+      is_off_route: activePin.is_off_route ?? selectedOrder.is_off_route,
+      route_deviation_meters: selectedOrder.route_deviation_meters
+    };
+  }, [selectedOrder, livePins, selectedPinKey]);
+
+  const handleSelectMapPin = (pinKey: string) => {
+    const pin = livePins.find((p) => p.pin_key === pinKey);
+    if (!pin) return;
+    setSelectedPinKey(pin.pin_key);
+    const matchingOrder =
+      activeOrders.find((o) => String(o.id) === String(pin.order_id)) ||
+      orders.find((o) => String(o.id) === String(pin.order_id));
+    if (matchingOrder) setSelectedOrder(matchingOrder);
+  };
 
   const filteredOrders = useMemo(() => {
     return orders.filter((order) => {
@@ -128,12 +253,12 @@ export const DeliveryTrackingModule: React.FC<DeliveryTrackingModuleProps> = () 
 
   useEffect(() => {
     if (selectedOrder) {
-      const current = orders.find((o) => o.id === selectedOrder.id);
+      const current = activeOrders.find((o) => o.id === selectedOrder.id) || orders.find((o) => o.id === selectedOrder.id);
       if (current) setSelectedOrder(current);
     } else if (filteredOrders.length > 0) {
       setSelectedOrder(filteredOrders[0]);
     }
-  }, [orders]);
+  }, [orders, activeOrders]);
 
   const handleManageSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -259,7 +384,13 @@ export const DeliveryTrackingModule: React.FC<DeliveryTrackingModuleProps> = () 
 
 
         <div className="flex-1 w-full h-full relative">
-          <CustomerOrderLiveMap order={fullScreenOrder} className="h-full w-full" />
+          <CustomerOrderLiveMap
+            order={fullScreenOrder}
+            className="h-full w-full"
+            driverPins={livePins}
+            selectedPinKey={selectedPinKey || `order:${fullScreenOrder.id}`}
+            onSelectPin={handleSelectMapPin}
+          />
         </div>
 
 
@@ -418,6 +549,11 @@ export const DeliveryTrackingModule: React.FC<DeliveryTrackingModuleProps> = () 
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-slate-900 truncate">{custName}</p>
                         <p className="text-[10px] text-slate-400 font-medium">Customer</p>
+                        {getTrackingDriverName(order) && (
+                          <p className="text-[10px] text-slate-500 font-medium truncate">
+                            Delivery person: {getTrackingDriverName(order)}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -521,12 +657,50 @@ export const DeliveryTrackingModule: React.FC<DeliveryTrackingModuleProps> = () 
                       </span>
                     </div>
                     <p className="text-xs text-slate-500 font-medium truncate mt-0.5">
+                      Delivery person: <strong>{getTrackingDriverName(selectedOrder) || 'Not assigned'}</strong>
+                      <span className="mx-1.5">·</span>
                       Destination: <strong>{selectedOrder.drop_address || selectedOrder.destination_address || 'Client Address'}</strong>
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="delivery-tracking-driver" className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+                    Track delivery person
+                  </label>
+                  <select
+                    id="delivery-tracking-driver"
+                    value={selectedPinKey || selectedActiveDriverKey}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      if (livePins.some((p) => p.pin_key === val)) {
+                        handleSelectMapPin(val);
+                        return;
+                      }
+                      const driver = activeDrivers.find(option => option.key === val);
+                      if (driver) {
+                        setSelectedOrder(driver.order);
+                        setSelectedPinKey(`order:${driver.order.id}`);
+                      }
+                    }}
+                    disabled={livePins.length === 0 && activeDrivers.length === 0}
+                    className="max-w-[260px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#5a00b8] disabled:bg-slate-100 disabled:text-slate-400"
+                  >
+                    <option value="" disabled={livePins.length > 0 || activeDrivers.length > 0}>
+                      {livePins.length === 0 && activeDrivers.length === 0 ? 'No active delivery people' : 'Select an active truck / driver'}
+                    </option>
+                    {livePins.length > 0
+                      ? livePins.map((pin) => (
+                          <option key={pin.pin_key} value={pin.pin_key}>
+                            {pin.driver_name || 'Driver'}{pin.is_team_lead ? ' (TL)' : ''}{pin.trip_number ? ` · T${pin.trip_number}` : ''} · #{pin.order_number || pin.order_id}
+                          </option>
+                        ))
+                      : activeDrivers.map(driver => (
+                          <option key={driver.key} value={driver.key}>
+                            {driver.name} · #{driver.order.order_number || driver.order.id}
+                          </option>
+                        ))}
+                  </select>
                   <button
                     onClick={() => setShowDetailsOrder(selectedOrder)}
                     className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center gap-1 transition cursor-pointer border border-slate-200"
@@ -547,7 +721,13 @@ export const DeliveryTrackingModule: React.FC<DeliveryTrackingModuleProps> = () 
 
 
               <div className="w-full flex-1 relative min-h-[480px]">
-                <CustomerOrderLiveMap order={selectedOrder} className="h-full w-full" />
+                <CustomerOrderLiveMap
+                  order={mapOrderWithLivePin || selectedOrder}
+                  className="h-full w-full"
+                  driverPins={livePins}
+                  selectedPinKey={selectedPinKey || (selectedOrder ? `order:${selectedOrder.id}` : '')}
+                  onSelectPin={handleSelectMapPin}
+                />
               </div>
             </>
           ) : (

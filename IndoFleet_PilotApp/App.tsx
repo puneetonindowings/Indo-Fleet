@@ -46,11 +46,15 @@ import { OrderHistoryScreen } from './src/screens/OrderHistoryScreen';
 import { InspectionScreen } from './src/screens/InspectionScreen';
 import { QrScannerScreen } from './src/screens/QrScannerScreen';
 import { SortieDronesScreen } from './src/screens/SortieDronesScreen';
+import { SplitOrderTripsModal } from './src/components/SplitOrderTripsModal';
+import { TripPodModal } from './src/components/TripPodModal';
+import { TeamTripsOverviewModal } from './src/components/TeamTripsOverviewModal';
 import { NotFoundScreen } from './src/screens/NotFoundScreen';
 
 import {
   UserProfile,
   DeliveryOrder,
+  DeliveryTrip,
   PilotKpis,
   ChartData,
   TelemetryStats,
@@ -61,6 +65,9 @@ import {
   fetchPilotDashboard,
   fetchPilotOrderHistory,
   updatePilotLocation,
+  getMyTrips,
+  startTrip,
+  updateTripLocation,
 } from './src/services/api';
 
 import {
@@ -153,6 +160,13 @@ function MainApp() {
 
   const [selectedOrder, setSelectedOrder] = useState<DeliveryOrder | null>(null);
   const [acceptModalOpen, setAcceptModalOpen] = useState<boolean>(false);
+  const [splitModalOpen, setSplitModalOpen] = useState<boolean>(false);
+  const [myTrips, setMyTrips] = useState<DeliveryTrip[]>([]);
+  const [activeTripId, setActiveTripId] = useState<string | null>(null);
+  const [selectedTripForPod, setSelectedTripForPod] = useState<DeliveryTrip | null>(null);
+  const [tripPodModalOpen, setTripPodModalOpen] = useState<boolean>(false);
+  const [activeTripForInspection, setActiveTripForInspection] = useState<DeliveryTrip | null>(null);
+  const [teamTripsModalOpen, setTeamTripsModalOpen] = useState<boolean>(false);
   const [handoverModalOpen, setHandoverModalOpen] = useState<boolean>(false);
   const [podModalOpen, setPodModalOpen] = useState<boolean>(false);
   const [inspectionModalOpen, setInspectionModalOpen] = useState<boolean>(false);
@@ -288,6 +302,7 @@ function MainApp() {
   });
 
   const foregroundWatcherRef = useRef<Location.LocationSubscription | null>(null);
+  const foregroundUploadInFlightRef = useRef(false);
   const liveGpsWatcherRef = useRef<Location.LocationSubscription | null>(null);
   const activeOrderRef = useRef<DeliveryOrder | null>(null);
   activeOrderRef.current = selectedOrder;
@@ -489,6 +504,14 @@ function MainApp() {
           }
         } catch {}
       }
+      try {
+        const tripRes = await getMyTrips();
+        if (Array.isArray(tripRes.trips)) {
+          setMyTrips(tripRes.trips);
+        }
+      } catch {
+        // Non-blocking: keeps dashboard functional if multi-trip migration is not applied yet
+      }
     } catch (err: any) {
       console.log('Dashboard load error:', err.message);
     } finally {
@@ -505,13 +528,8 @@ function MainApp() {
     let distRemaining: number | null = null;
     const active = activeOrderRef.current;
     if (active) {
-      let targetLat = Number(active.destination_location?.latitude ?? active.delivery_lat ?? active.drop_lat ?? (active as any).destination_lat);
-      let targetLng = Number(active.destination_location?.longitude ?? active.delivery_lng ?? active.drop_lng ?? (active as any).destination_lng);
-      const rawAddr = (active.drop_address || active.delivery_address || '').toLowerCase();
-      if (rawAddr.includes('148') && (isNaN(targetLat) || Math.abs(targetLat - 28.5706) < 0.005)) {
-        targetLat = 28.4779;
-        targetLng = 77.4815;
-      }
+      const targetLat = Number(active.destination_location?.latitude ?? active.delivery_lat ?? active.drop_lat ?? (active as any).destination_lat);
+      const targetLng = Number(active.destination_location?.longitude ?? active.delivery_lng ?? active.drop_lng ?? (active as any).destination_lng);
       if (Number.isFinite(targetLat) && Number.isFinite(targetLng) && targetLat !== 0 && targetLng !== 0) {
         distRemaining = calculateDistanceKm(payload.latitude, payload.longitude, targetLat, targetLng);
       }
@@ -530,7 +548,7 @@ function MainApp() {
     }));
   };
 
-  const startForegroundWatcher = async (orderId: string) => {
+  const startForegroundWatcher = async (orderId: string, tripId?: string | null): Promise<boolean> => {
     if (foregroundWatcherRef.current) {
       foregroundWatcherRef.current.remove();
       foregroundWatcherRef.current = null;
@@ -542,15 +560,15 @@ function MainApp() {
         const { status: reqStatus } = await Location.requestForegroundPermissionsAsync();
         if (reqStatus !== 'granted') {
           console.warn('Foreground location permission not granted for live watcher.');
-          return;
+          return false;
         }
       }
 
       const sub = await Location.watchPositionAsync(
         {
           accuracy: Location.Accuracy.BestForNavigation,
-          timeInterval: 2500,
-          distanceInterval: 2,
+          timeInterval: 5000,
+          distanceInterval: 10,
         },
         async (loc) => {
           let batteryPct = telemetry.batteryPct;
@@ -568,21 +586,30 @@ function MainApp() {
             heading: loc.coords.heading != null && loc.coords.heading >= 0 ? Math.round(loc.coords.heading) : 0,
             accuracy: loc.coords.accuracy != null ? Math.round(loc.coords.accuracy) : 5,
             battery_pct: batteryPct,
-            pilot_id: currentUser?.name || 'Delivery',
-            timestamp: new Date().toISOString(),
+            timestamp: new Date(loc.timestamp).toISOString(),
           };
 
+          if (foregroundUploadInFlightRef.current) return;
+          foregroundUploadInFlightRef.current = true;
           try {
-            await updatePilotLocation(payload);
+            if (tripId) {
+              await updateTripLocation(tripId, payload);
+            } else {
+              await updatePilotLocation(payload);
+            }
             handleIncomingTelemetry(payload);
           } catch (err: any) {
             console.warn('Foreground update error:', err.message);
+          } finally {
+            foregroundUploadInFlightRef.current = false;
           }
         }
       );
       foregroundWatcherRef.current = sub;
+      return true;
     } catch (err) {
       console.warn('Foreground watcher error:', err);
+      return false;
     }
   };
 
@@ -691,21 +718,29 @@ function MainApp() {
     if (!selectedOrder) return;
     try {
       const trackingSuccess = await startTracking(selectedOrder.id);
-      await startForegroundWatcher(selectedOrder.id);
-      setIsTracking(true);
+      const foregroundTracking = !trackingSuccess || Platform.OS === 'web'
+        ? await startForegroundWatcher(selectedOrder.id)
+        : false;
+      setIsTracking(trackingSuccess || foregroundTracking);
       navigateTo('radar');
       await loadDashboardData();
 
       if (!trackingSuccess && Platform.OS !== 'web') {
         Alert.alert(
-          'Location Notice',
-          'GPS location permissions are not enabled. Live telemetry broadcast is paused. Please enable Location in your device settings for live GPS tracking.'
+          foregroundTracking ? 'Background tracking unavailable' : 'Location permission required',
+          foregroundTracking
+            ? 'Live GPS updates will continue while this app is open. Keep it open during the delivery.'
+            : 'Allow location access in device settings to enable live delivery tracking.'
         );
       }
     } catch (err: any) {
       console.warn('Flight start tracking error:', err);
-      setIsTracking(true);
+      setIsTracking(false);
       navigateTo('radar');
+      Alert.alert(
+        'Tracking could not start',
+        'Live GPS updates failed to start. Check location permissions and try enabling tracking again.'
+      );
       await loadDashboardData();
     }
   };
@@ -803,6 +838,45 @@ function MainApp() {
             }}
             onViewHistory={() => navigateTo('history')}
             onInspectDrone={handleOpenInspection}
+            myTrips={myTrips}
+            activeTripId={activeTripId}
+            onStartTrip={async (trip) => {
+              try {
+                await startTrip(trip.id);
+                setActiveTripId(trip.id);
+                const parentOrder = orders.find((o) => o.id === trip.order_id);
+                if (parentOrder) setSelectedOrder(parentOrder);
+                const bgOk = await startTracking(trip.order_id, trip.id);
+                const fgOk = !bgOk || Platform.OS === 'web'
+                  ? await startForegroundWatcher(trip.order_id, trip.id)
+                  : false;
+                setIsTracking(bgOk || fgOk);
+                if (!bgOk && !fgOk) {
+                  Alert.alert('Location permission required', 'Allow location access to broadcast live GPS for this trip.');
+                } else {
+                  Alert.alert('Trip Started', `Trip #${trip.trip_number} is now live with atomic GPS tracking.`);
+                }
+                loadDashboardData().catch(() => {});
+              } catch (err: any) {
+                Alert.alert('Could not start trip', err?.message || 'Please try again.');
+              }
+            }}
+            onCompleteTrip={(trip) => {
+              setSelectedTripForPod(trip);
+              setTripPodModalOpen(true);
+            }}
+            onInspectTrip={(trip) => {
+              const parentOrder = orders.find((o) => o.id === trip.order_id);
+              if (!parentOrder) {
+                Alert.alert('Order loading', 'Pull down to refresh and try opening inspection again.');
+                return;
+              }
+              setActiveTripForInspection(trip);
+              setSelectedOrder(parentOrder);
+              setInspectionOrder(parentOrder);
+              setInspectionStage('customer_delivery');
+              navigateTo('sortie_drones');
+            }}
           />
         )}
 
@@ -819,6 +893,7 @@ function MainApp() {
         {activeScreen === 'radar' && (
           <FlightRadarScreen
             order={selectedOrder}
+            activeTrip={myTrips.find((t) => t.id === activeTripId) || null}
             allOrders={orders}
             orderInspectedDrones={orderInspectedDrones}
             orderHubInspectedDrones={orderHubInspectedDrones}
@@ -876,6 +951,16 @@ function MainApp() {
             onAcceptOrder={(ord) => {
               handleOpenAcceptModal(ord);
             }}
+            isTeamLead={Boolean(currentUser?.is_team_lead)}
+            activeTrip={activeTripForInspection}
+            onSplitOrder={(ord) => {
+              setSelectedOrder(ord);
+              setSplitModalOpen(true);
+            }}
+            onViewTeamTrips={(ord) => {
+              setSelectedOrder(ord);
+              setTeamTripsModalOpen(true);
+            }}
           />
         )}
 
@@ -910,6 +995,7 @@ function MainApp() {
           <InspectionScreen
             key={String((inspectionOrder || selectedOrder)?.id || "ord") + "-" + String(activeInspectingDroneId || "main")}
             order={inspectionOrder || selectedOrder}
+            tripId={activeTripForInspection?.id || null}
             stage={inspectionStage}
             inspectedDroneId={activeInspectingDroneId}
             inspectedDroneIds={
@@ -971,6 +1057,39 @@ function MainApp() {
         }}
       />
 
+      <SplitOrderTripsModal
+        visible={splitModalOpen}
+        order={selectedOrder || inspectionOrder}
+        onClose={() => setSplitModalOpen(false)}
+        onSaved={() => {
+          loadDashboardData().catch(() => {});
+        }}
+      />
+
+      <TeamTripsOverviewModal
+        visible={teamTripsModalOpen}
+        order={selectedOrder || inspectionOrder}
+        onClose={() => setTeamTripsModalOpen(false)}
+      />
+
+      <TripPodModal
+        visible={tripPodModalOpen}
+        trip={selectedTripForPod}
+        onClose={() => setTripPodModalOpen(false)}
+        onCompleted={async (trip) => {
+          if (activeTripId === trip.id) {
+            await stopTracking();
+            if (foregroundWatcherRef.current) {
+              foregroundWatcherRef.current.remove();
+              foregroundWatcherRef.current = null;
+            }
+            setActiveTripId(null);
+            setIsTracking(false);
+          }
+          loadDashboardData().catch(() => {});
+        }}
+      />
+
       <AcceptOrderModal
         visible={acceptModalOpen}
         order={selectedOrder}
@@ -992,7 +1111,7 @@ function MainApp() {
       />
 
       <SosModal
-        visible={sosModalOpen}
+        visible={sosModalOpen && activeScreen !== 'sos'}
         onClose={() => setSosModalOpen(false)}
         pilotName={currentUser.name}
         pilotPhone={currentUser.phone}

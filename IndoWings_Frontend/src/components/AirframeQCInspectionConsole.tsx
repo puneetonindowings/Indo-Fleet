@@ -104,11 +104,11 @@ export const AirframeQCInspectionConsole: React.FC<AirframeQCInspectionConsolePr
         return true;
       }
     }
-    if (Array.isArray(order?.inspected_drone_ids)) {
-      if (order.inspected_drone_ids.some((id: string) => String(id).toUpperCase().replace(/[^A-Z0-9]/g, '') === norm)) {
-        return true;
+      if (Array.isArray(order?.inspected_drone_ids)) {
+        if (order.inspected_drone_ids.some((id: string) => String(id).toUpperCase().replace(/[^A-Z0-9]/g, '') === norm)) {
+          return true;
+        }
       }
-    }
     if (Array.isArray(order?.hub_inspected_drone_ids)) {
       if (order.hub_inspected_drone_ids.some((id: string) => String(id).toUpperCase().replace(/[^A-Z0-9]/g, '') === norm)) {
         return true;
@@ -131,7 +131,7 @@ export const AirframeQCInspectionConsole: React.FC<AirframeQCInspectionConsolePr
   }, [orders]);
 
   const ordersWithDrones = useMemo(() => {
-    return activeOrders.map((ord: any) => {
+    return activeOrders.map((ord: any) => { 
       const drones = getDronesForOrder(ord, availableDrones);
       const inspectedCount = drones.filter((d: any) => isDroneInspected(d.id, ord)).length;
       const isAllCleared = drones.length > 0 && inspectedCount === drones.length;
@@ -143,7 +143,7 @@ export const AirframeQCInspectionConsole: React.FC<AirframeQCInspectionConsolePr
         isAllCleared
       };
     });
-  }, [activeOrders, availableDrones, localInspectedSet]);
+  }, [activeOrders, availableDrones, localInspectedSet]); 
 
   useEffect(() => {
     if (ordersWithDrones.length > 0) {

@@ -45,6 +45,7 @@ import { DeliveryUser } from '../types';
 import { API_BASE_URL } from '../config/api';
 import { ProfilePage } from './ProfilePage';
 import { DroneDispatchModule } from './DroneDispatchModule';
+import { DeliveryTrackingModule } from './DeliveryTrackingModule';
 import { SupportDeskPage } from './SupportDeskPage';
 import { AppReleaseConsole } from '../components/AppReleaseConsole';
 import { PostDeliveryInspectionModal } from '../components/PostDeliveryInspectionModal';
@@ -53,6 +54,8 @@ import { DroneQRScannerModal } from '../components/DroneQRScannerModal';
 import { DroneAuditLogConsole } from '../components/DroneAuditLogConsole';
 import { BulkQrDownloadModal } from '../components/BulkQrDownloadModal';
 import { AirframeQCInspectionConsole } from '../components/AirframeQCInspectionConsole';
+import { SosAlertsConsole } from '../components/SosAlertsConsole';
+import { SosAlertBanner } from '../components/SosAlertBanner';
 
 interface FleetManagerPageProps {
   currentUser: DeliveryUser | null;
@@ -67,7 +70,9 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
   onLogout,
   onUpdateUser
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'inventory' | 'qc-scan' | 'audits' | 'dispatch' | 'support' | 'maintenance' | 'profile' | 'app-release'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'inventory' | 'qc-scan' | 'audits' | 'dispatch' | 'tracking' | 'support' | 'maintenance' | 'profile' | 'app-release' | 'sos-alerts'>('overview');
+  const [sosAlerts, setSosAlerts] = useState<any[]>([]);
+  const [resolvingSosId, setResolvingSosId] = useState<string | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const [inspectionStats, setInspectionStats] = useState<{
@@ -108,7 +113,7 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
   const [addDroneError, setAddDroneError] = useState('');
   const [addingDrone, setAddingDrone] = useState(false);
 
-  const [inventoryOtpChannel, setInventoryOtpChannel] = useState<'both' | 'email' | 'phone'>('both');
+  const [inventoryOtpChannel] = useState<'email'>('email');
   const [inventoryOtpSent, setInventoryOtpSent] = useState(false);
   const [inventoryOtp, setInventoryOtp] = useState('');
   const [inventoryOtpLoading, setInventoryOtpLoading] = useState(false);
@@ -216,10 +221,59 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
     }
   };
 
+  const fetchSosAlerts = async () => {
+    try {
+      const token = localStorage.getItem('iw_delivery_token') || '';
+      const res = await fetch(`${API_BASE_URL}/api/delivery/admin/sos-alerts`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.alerts)) {
+          setSosAlerts(data.alerts);
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to fetch SOS alerts:', err);
+    }
+  };
+
+  const handleResolveSos = async (id: string, notes?: string) => {
+    try {
+      setResolvingSosId(id);
+      const res = await fetch(`${API_BASE_URL}/api/delivery/admin/sos-alerts/${id}/resolve`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify({
+          resolved_by: currentUser?.name || 'Fleet Manager',
+          notes: notes || 'Emergency acknowledged and resolved from Fleet Command.'
+        })
+      });
+      if (res.ok) {
+        showToast('SOS Emergency marked as resolved.');
+        await fetchSosAlerts();
+      } else {
+        showToast('Failed to resolve SOS alert.');
+      }
+    } catch {
+      showToast('Network error while resolving SOS alert.');
+    } finally {
+      setResolvingSosId(null);
+    }
+  };
+
   useEffect(() => {
     fetchFleet();
-    const interval = setInterval(fetchFleet, 8000);
-    return () => clearInterval(interval);
+    fetchSosAlerts();
+    const fleetInterval = setInterval(fetchFleet, 8000);
+    const sosInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchSosAlerts();
+    }, 5000);
+    return () => {
+      clearInterval(fleetInterval);
+      clearInterval(sosInterval);
+    };
   }, []);
 
   const isOrderActiveForReservation = (o: any) => {
@@ -297,7 +351,7 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
           current_city: 'Noida Sector 62 Facility',
           status: 'idle',
           qc_status: 'passed',
-          adminTarget: inventoryOtpChannel === 'phone' ? currentUser?.phone : inventoryOtpChannel === 'email' ? currentUser?.email : 'both',
+          adminTarget: currentUser?.email || '',
           otp: inventoryOtp.trim()
         })
       });
@@ -393,7 +447,7 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
           prefix: bulkPrefix || 'INW-700RPAV',
           current_city: 'Noida Sector 62 Facility',
           is_verified: bulkIsVerified,
-          adminTarget: inventoryOtpChannel === 'phone' ? currentUser?.phone : inventoryOtpChannel === 'email' ? currentUser?.email : 'both',
+          adminTarget: currentUser?.email || '',
           otp: inventoryOtp.trim()
         })
       });
@@ -568,12 +622,15 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
   const readinessRate = totalUnits > 0 ? Math.round((sortieReadyUnits / totalUnits) * 100) : 0;
   const pendingDispatchUnits = dispatchOrders.filter((o) => ['pending', 'assigned', 'ready'].includes(o.status)).length;
 
+  const activeSosCount = sosAlerts.filter((a) => a.status === 'active').length;
   const fleetNavItems = [
     { id: 'overview', label: 'Overview', icon: Gauge, badge: null },
+    { id: 'sos-alerts', label: 'SOS Alerts', icon: ShieldAlert, badge: activeSosCount > 0 ? `${activeSosCount} ACTIVE` : sosAlerts.length > 0 ? sosAlerts.length : null },
     { id: 'inventory', label: 'Inventory', icon: Boxes, badge: totalUnits },
     { id: 'qc-scan', label: 'Scan & Inspect Drone', icon: ScanLine, badge: 'QC' },
     { id: 'audits', label: 'QR Scans & Audits', icon: QrCode, badge: null },
     { id: 'dispatch', label: 'Dispatch', icon: Send, badge: pendingDispatchUnits > 0 ? pendingDispatchUnits : null },
+    { id: 'tracking', label: 'Live Tracking', icon: MapPin, badge: null },
     { id: 'support', label: 'Support', icon: Headphones, badge: supportStats.pending > 0 ? supportStats.pending : null },
     { id: 'maintenance', label: 'Under Maintenance', icon: Wrench, badge: maintenanceUnits > 0 ? maintenanceUnits : null },
     { id: 'app-release', label: 'Mobile App Release', icon: Smartphone, badge: 'APK' }
@@ -591,7 +648,7 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
 
 
       {mobileSidebarOpen && (
-        <div className="md:hidden fixed inset-0 z-50 flex">
+        <div className="md:hidden fixed inset-0 z-[120] flex">
           <div
             className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs transition-opacity animate-in fade-in"
             onClick={() => setMobileSidebarOpen(false)}
@@ -860,6 +917,13 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
 
               <div className="flex items-center gap-2 self-end sm:self-auto">
                 <button
+                  onClick={() => onNavigate('delivery-tracking')}
+                  className="inline-flex items-center gap-2 rounded-xl border border-purple-200 bg-purple-50 px-3 py-2 text-xs font-bold text-[#5a00b8] transition-colors hover:bg-purple-100"
+                >
+                  <MapPin className="h-4 w-4" />
+                  <span>Track delivery people</span>
+                </button>
+                <button
                   onClick={fetchFleet}
                   disabled={refreshing}
                   className="p-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-purple-50 hover:text-[#5a00b8] transition-colors cursor-pointer disabled:opacity-50"
@@ -870,6 +934,22 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
               </div>
             </div>
 
+
+            <SosAlertBanner
+              alerts={sosAlerts}
+              onResolve={(id) => handleResolveSos(id)}
+              resolvingId={resolvingSosId}
+              onViewDetails={() => setActiveTab('sos-alerts')}
+            />
+
+            {activeTab === 'sos-alerts' && (
+              <SosAlertsConsole
+                alerts={sosAlerts}
+                onResolve={handleResolveSos}
+                resolvingId={resolvingSosId}
+                onRefresh={fetchSosAlerts}
+              />
+            )}
 
             {activeTab === 'overview' && (
               <div className="space-y-6">
@@ -1903,6 +1983,13 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
             )}
 
 
+            {activeTab === 'tracking' && (
+              <DeliveryTrackingModule
+                currentUser={currentUser}
+                onNavigate={onNavigate}
+              />
+            )}
+
             {activeTab === 'dispatch' && (
               <DroneDispatchModule
                 currentUser={currentUser}
@@ -2186,9 +2273,7 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
                       className="w-full px-3 py-2 rounded-xl border border-purple-300 text-xs font-mono font-bold tracking-widest text-slate-900 bg-white focus:outline-none focus:border-[#5a00b8]"
                     />
                     <p className="text-[11px] text-purple-700 font-medium">
-                      💡 Tip: {inventoryOtpChannel === 'both'
-                        ? 'You can enter the OTP received on either your Email or Mobile SMS.'
-                        : `Enter the 6-digit OTP sent to your registered ${inventoryOtpChannel}.`}
+                      💡 Tip: Enter the 6-digit OTP sent to your registered email.
                     </p>
                   </div>
                 )}
@@ -2347,9 +2432,7 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
                       className="w-full px-3 py-2 rounded-xl border border-purple-300 text-xs font-mono font-bold tracking-widest text-slate-900 bg-white focus:outline-none focus:border-[#5a00b8]"
                     />
                     <p className="text-[11px] text-purple-700 font-medium">
-                      💡 Tip: {inventoryOtpChannel === 'both'
-                        ? 'You can enter the OTP received on either your Email or Mobile SMS.'
-                        : `Enter the 6-digit OTP sent to your registered ${inventoryOtpChannel}.`}
+                      💡 Tip: Enter the 6-digit OTP sent to your registered email.
                     </p>
                   </div>
                 )}
@@ -2531,7 +2614,7 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
             {!decommissionOtpSent ? (
               <div className="space-y-3 pt-1">
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  To protect fleet assets from accidental deletion, an authorized 6-digit OTP code will be sent to your registered Email & Phone SMS.
+                  To protect fleet assets from accidental deletion, an authorized 6-digit OTP code will be sent to your registered email.
                 </p>
 
                 {decommissionError && (
@@ -2559,7 +2642,7 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
                 )}
 
                 <div className="p-2 rounded-xl bg-purple-50 border border-purple-200/60 text-[11px] text-purple-700 font-semibold">
-                  💡 Tip: You can enter the OTP received on either your Email or Mobile SMS.
+                  💡 Tip: Enter the 6-digit OTP sent to your registered email.
                 </div>
 
                 <div>

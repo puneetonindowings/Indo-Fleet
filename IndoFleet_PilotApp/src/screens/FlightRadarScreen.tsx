@@ -46,12 +46,13 @@ import {
   Phone,
   Building2,
 } from 'lucide-react-native';
-import { DeliveryOrder, TelemetryStats } from '../types';
+import { DeliveryOrder, DeliveryTrip, TelemetryStats } from '../types';
 import { getRoutingApiUrl } from '../config';
 import { geocodeDeliveryAddress } from '../services/api';
 
 interface FlightRadarScreenProps {
   order: DeliveryOrder | null;
+  activeTrip?: DeliveryTrip | null;
   allOrders?: DeliveryOrder[];
   orderInspectedDrones?: Record<string, string[]>;
   orderHubInspectedDrones?: Record<string, string[]>;
@@ -142,6 +143,7 @@ const MeterCard: React.FC<{
 
 export const FlightRadarScreen: React.FC<FlightRadarScreenProps> = ({
   order,
+  activeTrip = null,
   allOrders = [],
   orderInspectedDrones = {},
   orderHubInspectedDrones = {},
@@ -214,31 +216,35 @@ export const FlightRadarScreen: React.FC<FlightRadarScreenProps> = ({
     if (!addressStr || typeof addressStr !== 'string') return null;
     const lower = addressStr.toLowerCase();
 
-    if (lower.includes('150')) return { latitude: 28.4552, longitude: 77.4988 };
-    if (lower.includes('149')) return { latitude: 28.4705, longitude: 77.4912 };
-    if (lower.includes('148')) return { latitude: 28.4779, longitude: 77.4815 };
-    if (lower.includes('144')) return { latitude: 28.4912, longitude: 77.4320 };
-    if (lower.includes('143')) return { latitude: 28.4985, longitude: 77.4241 };
-    if (lower.includes('142')) return { latitude: 28.5028, longitude: 77.4172 };
-    if (lower.includes('137')) return { latitude: 28.5132, longitude: 77.4046 };
-    if (lower.includes('135')) return { latitude: 28.5080, longitude: 77.4010 };
-    if (lower.includes('128')) return { latitude: 28.5283, longitude: 77.3753 };
-    if (lower.includes('62')) return { latitude: 28.6280, longitude: 77.3750 };
-    if (lower.includes('63')) return { latitude: 28.6234, longitude: 77.3824 };
-    if (lower.includes('60')) return { latitude: 28.6037, longitude: 77.3661 };
-    if (lower.includes('18')) return { latitude: 28.5708, longitude: 77.3260 };
-    if (lower.includes('16') || lower.includes('film city')) return { latitude: 28.5672, longitude: 77.3211 };
-    if (lower.includes('pari chowk') || lower.includes('greater noida')) return { latitude: 28.4744, longitude: 77.5040 };
-    if (lower.includes('connaught') || lower.includes('cp')) return { latitude: 28.6315, longitude: 77.2167 };
-    if (lower.includes('cyber city') || lower.includes('gurgaon') || lower.includes('gurugram')) return { latitude: 28.4950, longitude: 77.0890 };
+    const isNoida = /\bnoida\b/.test(lower);
+    const sectorMatch = lower.match(/\b(?:sector|sec)\s*[-:]?\s*([0-9]{1,3})\b/);
+    const sectorNum = sectorMatch ? parseInt(sectorMatch[1], 10) : null;
 
-    const secMatch = lower.match(/(?:sector\s*|sec\s*)([0-9]{1,3})/);
-    if (secMatch && secMatch[1]) {
-      const num = parseInt(secMatch[1], 10);
-      if (num >= 130 && num <= 168) {
-        return { latitude: 28.5000 - ((num - 130) * 0.002), longitude: 77.4100 + ((num - 130) * 0.0035) };
+    if (isNoida && sectorNum != null) {
+      if (sectorNum === 150) return { latitude: 28.4552, longitude: 77.4988 };
+      if (sectorNum === 149) return { latitude: 28.4705, longitude: 77.4912 };
+      if (sectorNum === 148) return { latitude: 28.4779, longitude: 77.4815 };
+      if (sectorNum === 144) return { latitude: 28.4912, longitude: 77.4320 };
+      if (sectorNum === 143) return { latitude: 28.4985, longitude: 77.4241 };
+      if (sectorNum === 142) return { latitude: 28.5028, longitude: 77.4172 };
+      if (sectorNum === 137) return { latitude: 28.5132, longitude: 77.4046 };
+      if (sectorNum === 135) return { latitude: 28.5080, longitude: 77.4010 };
+      if (sectorNum === 128) return { latitude: 28.5283, longitude: 77.3753 };
+      if (sectorNum === 62) return { latitude: 28.6280, longitude: 77.3750 };
+      if (sectorNum === 63) return { latitude: 28.6234, longitude: 77.3824 };
+      if (sectorNum === 60) return { latitude: 28.6037, longitude: 77.3661 };
+      if (sectorNum === 18) return { latitude: 28.5708, longitude: 77.3260 };
+      if (sectorNum === 16) return { latitude: 28.5672, longitude: 77.3211 };
+      if (sectorNum >= 130 && sectorNum <= 168) {
+        return { latitude: 28.5000 - ((sectorNum - 130) * 0.002), longitude: 77.4100 + ((sectorNum - 130) * 0.0035) };
       }
     }
+
+    if (lower.includes('film city') && isNoida) return { latitude: 28.5672, longitude: 77.3211 };
+    if (lower.includes('pari chowk')) return { latitude: 28.4744, longitude: 77.5040 };
+    if (lower.includes('connaught place')) return { latitude: 28.6315, longitude: 77.2167 };
+    if (lower.includes('cyber city') && (lower.includes('gurgaon') || lower.includes('gurugram'))) return { latitude: 28.4950, longitude: 77.0890 };
+
     return null;
   };
 
@@ -496,7 +502,7 @@ export const FlightRadarScreen: React.FC<FlightRadarScreenProps> = ({
       { text: 'Pause GPS', style: 'destructive', onPress: onStopTracking },
     ]);
   };
-
+ 
 
   const webMapHtml = useMemo(() => {
 
@@ -508,10 +514,10 @@ export const FlightRadarScreen: React.FC<FlightRadarScreenProps> = ({
     const centerLat = hasPilot && hasTarget ? (pilotLat! + targetLat!) / 2 : hasTarget ? targetLat! : (hasPilot ? pilotLat! : defaultLat);
     const centerLng = hasPilot && hasTarget ? (pilotLng! + targetLng!) / 2 : hasTarget ? targetLng! : (hasPilot ? pilotLng! : defaultLng);
 
-    const tileUrl =
-      mapType === 'satellite'
-        ? 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'
-        : 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}';
+    const tileUrl = mapType === 'satellite'
+      ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+      : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+    const fallbackTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
     const pill = (bg: string, text: string) =>
       `<div class="gmap-pill" style="background:${bg};">${text}</div>`;
@@ -529,7 +535,7 @@ export const FlightRadarScreen: React.FC<FlightRadarScreenProps> = ({
     if (hasPilot) {
       markers += `
         pilotMarker = L.marker([${pilotLat}, ${pilotLng}], {
-          icon: createPilotIcon()
+          icon: createPilotIcon() 
         }).addTo(map).bindPopup("<b>Your Location (Live GPS)</b><br>${telemetry.speedKmh} km/h • Active Courier Fix");`;
     }
 
@@ -665,7 +671,16 @@ export const FlightRadarScreen: React.FC<FlightRadarScreenProps> = ({
   <div id="map"></div>
   <script>
     var map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([${centerLat}, ${centerLng}], ${mapZoom});
-    L.tileLayer('${tileUrl}', { maxZoom: 19 }).addTo(map);
+    var mainTileLayer = L.tileLayer('${tileUrl}', { maxZoom: 19, attribution: '&copy; OpenStreetMap &copy; CARTO' }).addTo(map);
+    var tileErrorCount = 0;
+    var fallbackActive = false;
+    mainTileLayer.on('tileerror', function() {
+      tileErrorCount++;
+      if (!fallbackActive && tileErrorCount >= 4) {
+        fallbackActive = true;
+        L.tileLayer('${fallbackTileUrl}', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+      }
+    });
 
     function forceMapInvalidate() {
       if (map) {
@@ -941,9 +956,13 @@ export const FlightRadarScreen: React.FC<FlightRadarScreenProps> = ({
             <Text style={styles.backBtnText}>Home</Text>
           </TouchableOpacity>
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#F3E8FF', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#F3E8FF', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, flexShrink: 1, maxWidth: '72%' }}>
             <Navigation size={13} color="#5A00B8" />
-            <Text style={{ fontSize: 12, fontWeight: '700', color: '#5A00B8' }}>Road GPS Navigation</Text>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: '#5A00B8', flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">
+              {activeTrip
+                ? `Trip #${activeTrip.trip_number}${activeTrip.serial_range_label ? ` · ${activeTrip.serial_range_label}` : ''}`
+                : 'Road GPS Navigation'}
+            </Text>
           </View>
         </View>
 

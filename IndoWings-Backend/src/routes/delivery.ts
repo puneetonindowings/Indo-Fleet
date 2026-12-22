@@ -8,6 +8,7 @@ import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { supabase } from '../supabase.js';
 import { fileDB, loadSosAlertsFromFile, saveSosAlertToFile, deleteSosAlertFromFile } from '../db.js';
+import { isMissingTripsTableError } from '../deliveryStore.js';
 import { buildAnalyticsPayload } from '../analytics.js';
 import {
   sendEmail,
@@ -60,6 +61,8 @@ function calculateAerialDistance(lat1: number, lon1: number, lat2: number, lon2:
 const router = Router();
 const authLimiter = createRateLimiter(15 * 60 * 1000, 15, 'Too many login attempts. Please wait 15 minutes before retrying.');
 const otpLimiter = createRateLimiter(15 * 60 * 1000, 10, 'Too many OTP requests. Please wait 15 minutes before requesting a new code.');
+const supportLimiter = createRateLimiter(15 * 60 * 1000, 15, 'Too many support requests. Please wait before submitting again.');
+const geoLimiter = createRateLimiter(60 * 1000, 60, 'Too many map lookup requests. Please wait a moment and retry.');
 
 function asyncHandler(handler: any) {
   return (req: any, res: any, next: any) => Promise.resolve(handler(req, res, next)).catch(next);
@@ -174,6 +177,51 @@ async function requireDeliveryOperator(req: any, res: any) {
   return user;
 }
 
+async function requireAssignedPilotOrder(req: any, res: any, orderId: unknown, includeInspections = false) {
+  const user = await getAuthenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ success: false, error: 'An active delivery-person session is required.' });
+    return null;
+  }
+  if (!['pilot', 'delivery'].includes(user.role)) {
+    res.status(403).json({ success: false, error: 'Only the assigned delivery person can perform this action.' });
+    return null;
+  }
+  if (typeof orderId !== 'string' || !orderId.trim()) {
+    res.status(400).json({ success: false, error: 'Order ID is required.' });
+    return null;
+  }
+
+  const order = await fileDB.findOrderById(orderId, includeInspections);
+  if (!order || String(order.id) !== orderId.trim()) {
+    res.status(404).json({ success: false, error: 'Order not found.' });
+    return null;
+  }
+
+  const assignedId = String(order.assigned_pilot_id || '').trim();
+  const assignedEmail = String(order.pilot_email || '').trim().toLowerCase();
+  const assignedPhone = String(order.pilot_phone || '').replace(/\D/g, '');
+  const userEmail = String(user.email || '').trim().toLowerCase();
+  const userPhone = String(user.phone || '').replace(/\D/g, '');
+  const isAssigned = assignedId
+    ? assignedId === String(user.id)
+    : assignedEmail
+      ? Boolean(userEmail && userEmail === assignedEmail)
+      : assignedPhone.length >= 10 && userPhone.length >= 10 && assignedPhone.slice(-10) === userPhone.slice(-10);
+
+  if (!isAssigned) {
+    res.status(403).json({ success: false, error: 'This delivery is not assigned to your account.' });
+    return null;
+  }
+
+  if (!['assigned', 'in-flight', 'in-transit', 'taking-off', 'approaching', 'out-for-delivery'].includes(String(order.status || '').toLowerCase())) {
+    res.status(409).json({ success: false, error: 'This delivery is not active.' });
+    return null;
+  }
+
+  return { user, order };
+}
+
 function supportTicketVisibleTo(user: any, ticket: any) {
   if (!user) return false;
   if (user.role === 'admin' || user.role === 'support' || user.role === 'fleet_manager') return true;
@@ -202,11 +250,10 @@ async function verifyAdminOtp(admin: any, adminTarget: string, otp: string, purp
     res.status(400).json({ error: 'Administrator security OTP is required to authorize this action.' });
     return false;
   }
-  const cleanTarget = adminTarget ? adminTarget.trim() : '';
+  const cleanTarget = adminTarget ? adminTarget.trim().toLowerCase() : '';
   const emailTarget = admin?.email ? admin.email.toLowerCase().trim() : '';
-  const phoneTarget = admin?.phone ? admin.phone.replace(/[^0-9]/g, '').slice(-10) : '';
 
-  if (cleanTarget && cleanTarget !== 'both') {
+  if (cleanTarget && cleanTarget !== 'both' && cleanTarget.includes('@')) {
     const validRes = await fileDB.verifyOTP(cleanTarget, otp.trim());
     if (validRes.valid) return true;
   }
@@ -216,12 +263,7 @@ async function verifyAdminOtp(admin: any, adminTarget: string, otp: string, purp
     if (emailRes.valid) return true;
   }
 
-  if (phoneTarget && phoneTarget !== cleanTarget) {
-    const phoneRes = await fileDB.verifyOTP(phoneTarget, otp.trim());
-    if (phoneRes.valid) return true;
-  }
-
-  res.status(401).json({ error: 'Invalid or expired administrator security OTP code. Please enter the valid OTP sent to your Email or SMS.' });
+  res.status(401).json({ error: 'Invalid or expired administrator security OTP code. Please enter the valid OTP sent to your registered email.' });
   return false;
 }
 
@@ -246,31 +288,44 @@ function maskName(name?: string | null): string {
   return trimmed.slice(0, 3) + '*'.repeat(Math.min(5, Math.max(1, trimmed.length - 3)));
 }
 
-function sanitizeOrderForPublic(order: any) {
+function stripOrderOtpSecrets(order: any, includeCustomerDeliveryOtp = false) {
   if (!order || typeof order !== 'object') return order;
   const clone = JSON.parse(JSON.stringify(order));
+  const otpFields = [
+    'pilot_acceptance_otp',
+    'customer_otp',
+    'customer_otp_expires_at',
+    'customer_delivery_otp',
+    'customer_delivery_otp_expires_at',
+    'customer_delivery_otp_requested_at',
+    'pilot_delivery_otp',
+    'pilot_delivery_otp_expires_at',
+    'pilot_delivery_otp_requested_at',
+    'delivery_handover_otp',
+    'handover_otp',
+    'hold_otp',
+    'cancellation_otp',
+    'dispatcher_otp',
+    'security_otp',
+    'otp'
+  ];
 
-  delete clone.pilot_acceptance_otp;
-  delete clone.customer_otp;
-  delete clone.delivery_handover_otp;
-  delete clone.handover_otp;
-  delete clone.hold_otp;
-  delete clone.cancellation_otp;
-  delete clone.dispatcher_otp;
-  delete clone.security_otp;
-  delete clone.otp;
+  for (const field of otpFields) {
+    if (includeCustomerDeliveryOtp && field === 'customer_delivery_otp') continue;
+    delete clone[field];
+    if (clone.delivery_data && typeof clone.delivery_data === 'object') {
+      delete clone.delivery_data[field];
+    }
+  }
+  return clone;
+}
+
+function sanitizeOrderForPublic(order: any) {
+  if (!order || typeof order !== 'object') return order;
+  const clone = stripOrderOtpSecrets(order);
   delete clone.payment_id;
 
   if (clone.delivery_data && typeof clone.delivery_data === 'object') {
-    delete clone.delivery_data.pilot_acceptance_otp;
-    delete clone.delivery_data.customer_otp;
-    delete clone.delivery_data.delivery_handover_otp;
-    delete clone.delivery_data.handover_otp;
-    delete clone.delivery_data.hold_otp;
-    delete clone.delivery_data.cancellation_otp;
-    delete clone.delivery_data.dispatcher_otp;
-    delete clone.delivery_data.security_otp;
-    delete clone.delivery_data.otp;
     delete clone.delivery_data.payment_id;
   }
 
@@ -334,7 +389,9 @@ router.post('/auth/login', authLimiter, async (req, res) => {
 });
 
 router.get('/test-email', async (req, res) => {
-  const targetEmail = (req.query.to as string) || (process.env.ADMIN_ALERT_EMAIL || 'puneetkushwaha9452@gmail.com');
+  const admin = await requireAdmin(req, res);
+  if (!admin) return;
+  const targetEmail = (req.query.to as string) || (process.env.ADMIN_ALERT_EMAIL || admin.email || '');
   const startTime = Date.now();
   const cfg = getSmtpConfig();
   const ok = await sendEmail({
@@ -397,47 +454,42 @@ router.post('/auth/verify-password-and-send-otp', otpLimiter, async (req, res) =
   }
 
   const otp = crypto.randomInt(100000, 1000000).toString();
-  const isEmail = Boolean(cleanEmail || (!cleanPhone && user.email));
+  const targetEmail = user.email ? user.email.toLowerCase().trim() : '';
+  if (!targetEmail) {
+    res.status(400).json({ error: 'No registered email address found on your account for OTP verification.' });
+    return;
+  }
 
   let emailSentSuccessfully = false;
   let emailDeliveryError = '';
 
-  if (user.email) {
-    const targetEmail = user.email.toLowerCase().trim();
-    await fileDB.saveOTP(targetEmail, otp, { name: user.name, email: targetEmail, purpose: 'login' });
-    try {
-      emailSentSuccessfully = await sendOtpNotification({ email: targetEmail, otp });
-      if (!emailSentSuccessfully) {
-        emailDeliveryError = lastMailError || `Failed to send verification OTP to ${targetEmail}`;
-      }
-    } catch (err: any) {
-      emailDeliveryError = err?.message || 'Email delivery exception';
-      console.error('[mail] Auto OTP email error:', err);
+  await fileDB.saveOTP(targetEmail, otp, { name: user.name, email: targetEmail, purpose: 'login' });
+  try {
+    emailSentSuccessfully = await sendOtpNotification({ email: targetEmail, otp });
+    if (!emailSentSuccessfully) {
+      emailDeliveryError = lastMailError || `Failed to send verification OTP to ${targetEmail}`;
     }
+  } catch (err: any) {
+    emailDeliveryError = err?.message || 'Email delivery exception';
+    console.error('[mail] Auto OTP email error:', err);
   }
 
-  if (user.phone) {
-    const targetPhone = user.phone.replace(/[^0-9]/g, '').slice(-10);
-    const fullPhone = `+91${targetPhone}`;
-    await fileDB.saveOTP(targetPhone, otp, { name: user.name, email: user.email, phone: fullPhone, purpose: 'login' });
-  }
-
-  if (isEmail && !emailSentSuccessfully) {
-    console.error(`[auth] OTP email delivery failed for ${user.email || cleanEmail}: ${emailDeliveryError}`);
+  if (!emailSentSuccessfully) {
+    console.error(`[auth] OTP email delivery failed for ${targetEmail}: ${emailDeliveryError}`);
     res.status(502).json({
-      error: `Unable to send verification code to ${maskEmail(user.email || cleanEmail)} right now. Please try again in a moment or contact support.`,
+      error: `Unable to send verification code to ${maskEmail(targetEmail)} right now. Please try again in a moment or contact support.`,
       email_failed: true
     });
     return;
   }
 
-  const destinationDesc = user.email ? maskEmail(user.email) : `+91 ${cleanPhone}`;
+  const destinationDesc = maskEmail(targetEmail);
 
   console.log(`[auth] Password verified & 6-digit OTP auto-sent to: ${destinationDesc}`);
   res.json({
     success: true,
     otp_sent: true,
-    channel: isEmail ? 'email' : 'phone',
+    channel: 'email',
     destination: destinationDesc,
     name: user.name,
     role: user.role,
@@ -515,55 +567,39 @@ router.post('/auth/send-otp', otpLimiter, async (req, res) => {
 
   const otp = crypto.randomInt(100000, 1000000).toString();
 
-  if (isEmail && cleanEmail) {
-    await fileDB.saveOTP(cleanEmail, otp, { name: existingUser.name, email: cleanEmail, purpose: otpPurpose });
+  const targetEmail = (cleanEmail || existingUser.email || '').toLowerCase().trim();
+  if (!targetEmail) {
+    res.status(400).json({ error: 'Phone OTP is not supported. Please add a registered email address to receive verification codes.' });
+    return;
+  }
 
-    let sent = false;
-    let mailErr = '';
-    try {
-      sent = await sendOtpNotification({ email: cleanEmail, otp });
-      if (!sent) {
-        mailErr = lastMailError || `Failed to deliver OTP to ${cleanEmail}`;
-      }
-    } catch (err: any) {
-      mailErr = err?.message || 'Email delivery exception';
-      console.error('Email OTP error:', err);
-    }
+  await fileDB.saveOTP(targetEmail, otp, { name: existingUser.name, email: targetEmail, purpose: otpPurpose });
 
+  let sent = false;
+  let mailErr = '';
+  try {
+    sent = await sendOtpNotification({ email: targetEmail, otp });
     if (!sent) {
-      console.error(`[auth] Send OTP failed for ${cleanEmail}: ${mailErr}`);
-      res.status(502).json({
-        error: `Unable to send verification code to ${maskEmail(cleanEmail)} right now. Please try again in a moment or contact support.`,
-        email_failed: true
-      });
-      return;
+      mailErr = lastMailError || `Failed to deliver OTP to ${targetEmail}`;
     }
+  } catch (err: any) {
+    mailErr = err?.message || 'Email delivery exception';
+    console.error('Email OTP error:', err);
+  }
 
-    res.json({
-      message: `Verification code sent to ${cleanEmail}`,
-      channel: 'email',
-      destination: cleanEmail,
-      role: existingUser.role
+  if (!sent) {
+    console.error(`[auth] Send OTP failed for ${targetEmail}: ${mailErr}`);
+    res.status(502).json({
+      error: `Unable to send verification code to ${maskEmail(targetEmail)} right now. Please try again in a moment or contact support.`,
+      email_failed: true
     });
     return;
   }
 
-  const fullPhone = `+91${cleanPhone}`;
-  await fileDB.saveOTP(cleanPhone, otp, { name: existingUser.name, email: existingUser.email, phone: fullPhone, purpose: otpPurpose });
-
-  if (existingUser.email) {
-    await fileDB.saveOTP(existingUser.email, otp, { name: existingUser.name, email: existingUser.email, phone: fullPhone, purpose: otpPurpose });
-    sendOtpNotification({ email: existingUser.email, phone: cleanPhone, otp }).catch((err) => console.error('OTP email error:', err));
-  }
-
-  const masked = existingUser.email ? maskEmail(existingUser.email) : `+91 ${cleanPhone}`;
   res.json({
-    message: existingUser.email
-      ? `Verification code sent to your registered email (${masked})`
-      : `Verification code generated for +91 ${cleanPhone}`,
+    message: `Verification code sent to ${isEmail ? targetEmail : maskEmail(targetEmail)}`,
     channel: 'email',
-    destination: masked,
-    phone: `+91 ${cleanPhone}`,
+    destination: isEmail ? targetEmail : maskEmail(targetEmail),
     role: existingUser.role
   });
 });
@@ -653,25 +689,70 @@ router.patch('/users/:id', async (req, res) => {
     res.status(404).json({ error: 'User not found' });
     return;
   }
-  if (target.id === admin.id) {
+  if (target.id === admin.id && req.body?.status && req.body.status !== target.status) {
     res.status(400).json({ error: 'You cannot restrict your own administrator account.' });
     return;
   }
-  const status = req.body?.status;
-  if (!['active', 'restricted'].includes(status)) {
-    res.status(400).json({ error: 'Status must be active or restricted.' });
+  const updates: Record<string, any> = {};
+  const hasStatusUpdate = req.body?.status !== undefined;
+  const hasTeamLeadFlag = req.body?.is_team_lead !== undefined;
+  const hasTeamLeadId = req.body?.team_lead_id !== undefined;
+
+  if (!hasStatusUpdate && !hasTeamLeadFlag && !hasTeamLeadId) {
+    res.status(400).json({ error: 'Provide status, is_team_lead, or team_lead_id to update.' });
     return;
   }
-  if (status === 'restricted' && target.role === 'admin' && target.status === 'active' && (await fileDB.getUsers()).filter((user) => user.role === 'admin' && user.status === 'active').length <= 1) {
-    res.status(400).json({ error: 'The last active administrator cannot be restricted.' });
-    return;
+
+  let status = target.status;
+  if (hasStatusUpdate) {
+    status = req.body.status;
+    if (!['active', 'restricted'].includes(status)) {
+      res.status(400).json({ error: 'Status must be active or restricted.' });
+      return;
+    }
+    if (status === 'restricted' && target.role === 'admin' && target.status === 'active' && (await fileDB.getUsers()).filter((user) => user.role === 'admin' && user.status === 'active').length <= 1) {
+      res.status(400).json({ error: 'The last active administrator cannot be restricted.' });
+      return;
+    }
+    updates.status = status;
+    updates.status_updated_at = new Date().toISOString();
   }
-  const updated = await fileDB.updateUser(id, { status, status_updated_at: new Date().toISOString() });
+
+  if (hasTeamLeadFlag || hasTeamLeadId) {
+    if (!['pilot', 'delivery'].includes(target.role)) {
+      res.status(400).json({ error: 'Team Lead settings apply only to delivery / pilot accounts.' });
+      return;
+    }
+    const nextIsTeamLead = hasTeamLeadFlag ? Boolean(req.body.is_team_lead) : Boolean(target.is_team_lead);
+    updates.is_team_lead = nextIsTeamLead;
+
+    if (nextIsTeamLead) {
+      updates.team_lead_id = null;
+    } else if (hasTeamLeadId) {
+      const rawLeadId = typeof req.body.team_lead_id === 'string' ? req.body.team_lead_id.trim() : '';
+      if (!rawLeadId) {
+        updates.team_lead_id = null;
+      } else {
+        if (rawLeadId === target.id) {
+          res.status(400).json({ error: 'A driver cannot be assigned as their own Team Lead.' });
+          return;
+        }
+        const leadUser = await fileDB.findUserById(rawLeadId);
+        if (!leadUser || !['pilot', 'delivery'].includes(leadUser.role) || !leadUser.is_team_lead || leadUser.status !== 'active') {
+          res.status(400).json({ error: 'Selected Team Lead must be an active delivery/pilot Team Lead account.' });
+          return;
+        }
+        updates.team_lead_id = leadUser.id;
+      }
+    }
+  }
+
+  const updated = await fileDB.updateUser(id, updates);
   if (!updated) {
     res.status(404).json({ error: 'User not found' });
     return;
   }
-  if (target.email && target.status !== status) {
+  if (hasStatusUpdate && target.email && target.status !== status) {
     sendAccountStatusEmail(target.email, target.name, status).catch((err) =>
       console.error('[mail] Account status notification failed:', err)
     );
@@ -728,6 +809,12 @@ router.post('/drones/:id/qc', async (req, res) => {
 });
 
 router.post('/orders/:id/handover', async (req, res) => {
+  const operator = await requireDeliveryOperator(req, res);
+  if (!operator) return;
+  if (!['admin', 'dispatcher', 'fleet_manager'].includes(operator.role)) {
+    res.status(403).json({ error: 'Only Admin, Dispatcher, or Fleet Manager can confirm order handover here. Delivery partners must complete delivery via OTP verification.' });
+    return;
+  }
   const { id } = req.params;
   const { inspector_name, condition_rating, remarks } = req.body;
   const order = await fileDB.findOrderById(id);
@@ -751,90 +838,52 @@ router.post('/orders/:id/handover', async (req, res) => {
 router.post('/admin/request-provision-otp', async (req, res) => {
   const admin = await requireAdmin(req, res);
   if (!admin) return;
-  const channel = (typeof req.body?.channel === 'string' ? req.body.channel.toLowerCase().trim() : 'both');
-  if (channel !== 'email' && channel !== 'phone' && channel !== 'both') {
-    res.status(400).json({ error: 'Choose email, phone, or both for the administrator OTP.' });
+  const channel = (typeof req.body?.channel === 'string' ? req.body.channel.toLowerCase().trim() : 'email');
+  if (channel === 'phone') {
+    res.status(400).json({ error: 'Phone OTP is not supported. Administrator OTP is sent by email only.' });
+    return;
+  }
+  const targetEmail = admin.email ? admin.email.toLowerCase().trim() : '';
+  if (!targetEmail) {
+    res.status(400).json({ error: 'The administrator account has no registered email for OTP.' });
     return;
   }
   const otp = crypto.randomInt(100000, 1000000).toString();
-  const targets: string[] = [];
-
-  const shouldSendEmail = (channel === 'email' || channel === 'both') && admin.email;
-  const shouldSendPhone = (channel === 'phone' || channel === 'both') && admin.phone;
-
-  if (shouldSendEmail) {
-    const targetEmail = admin.email.toLowerCase().trim();
-    await fileDB.saveOTP(targetEmail, otp, { email: targetEmail, purpose: 'admin-provision' });
-    sendOtpNotification({ email: targetEmail, otp }).catch((e) => console.error('Admin OTP email error:', e));
-    targets.push(targetEmail);
-  }
-
-  if (shouldSendPhone) {
-    const cleanPhone = admin.phone.replace(/[^0-9]/g, '').slice(-10);
-    const fullPhone = `+91${cleanPhone}`;
-    await fileDB.saveOTP(cleanPhone, otp, { phone: cleanPhone, purpose: 'admin-provision' });
-    sendOtpNotification({ phone: cleanPhone, otp }).catch((e) => console.error('Admin OTP error:', e));
-    targets.push(`+91 ${cleanPhone}`);
-  }
-
-  if (!targets.length) {
-    res.status(400).json({ error: `The administrator account has no registered ${channel === 'both' ? 'email or mobile number' : channel} for OTP.` });
-    return;
-  }
+  await fileDB.saveOTP(targetEmail, otp, { email: targetEmail, purpose: 'admin-provision' });
+  sendOtpNotification({ email: targetEmail, otp }).catch((e) => console.error('Admin OTP email error:', e));
 
   res.json({
     success: true,
-    message: targets.length > 1
-      ? `Security OTP dispatched to registered contact points (${targets.join(', ')}). You can enter either OTP code.`
-      : `Security OTP dispatched (${targets[0]}).`,
-    targets,
-    target: targets[0],
-    channel
+    message: `Security OTP dispatched to ${targetEmail}.`,
+    targets: [targetEmail],
+    target: targetEmail,
+    channel: 'email'
   });
 });
 
 router.post('/admin/request-inventory-otp', async (req, res) => {
   const admin = await requireFleetManagerOrAdmin(req, res);
   if (!admin) return;
-  const channel = (typeof req.body?.channel === 'string' ? req.body.channel.toLowerCase().trim() : 'both');
-  if (channel !== 'email' && channel !== 'phone' && channel !== 'both') {
-    res.status(400).json({ error: 'Choose email, phone, or both for the authorization OTP.' });
+  const channel = (typeof req.body?.channel === 'string' ? req.body.channel.toLowerCase().trim() : 'email');
+  if (channel === 'phone') {
+    res.status(400).json({ error: 'Phone OTP is not supported. Authorization OTP is sent by email only.' });
+    return;
+  }
+  const targetEmail = admin.email ? admin.email.toLowerCase().trim() : '';
+  if (!targetEmail) {
+    res.status(400).json({ error: 'The account has no registered email for OTP.' });
     return;
   }
   const otp = crypto.randomInt(100000, 1000000).toString();
-  const targets: string[] = [];
-
-  const shouldSendEmail = (channel === 'email' || channel === 'both') && admin.email;
-  const shouldSendPhone = (channel === 'phone' || channel === 'both') && admin.phone;
-
-  if (shouldSendEmail) {
-    const targetEmail = admin.email.toLowerCase().trim();
-    await fileDB.saveOTP(targetEmail, otp, { email: targetEmail, purpose: 'admin-inventory' });
-    sendOtpNotification({ email: targetEmail, otp }).catch((err) => console.error('Inventory email OTP error:', err));
-    targets.push(targetEmail);
-  }
-
-  if (shouldSendPhone) {
-    const cleanPhone = admin.phone.replace(/[^0-9]/g, '').slice(-10);
-    const fullPhone = `+91${cleanPhone}`;
-    await fileDB.saveOTP(cleanPhone, otp, { phone: cleanPhone, purpose: 'admin-inventory' });
-    sendOtpNotification({ phone: cleanPhone, otp }).catch((err) => console.error('Inventory OTP error:', err));
-    targets.push(`+91 ${cleanPhone}`);
-  }
-
-  if (!targets.length) {
-    res.status(400).json({ error: `The account has no registered ${channel === 'both' ? 'email or mobile number' : channel} for OTP.` });
-    return;
-  }
+  await fileDB.saveOTP(targetEmail, otp, { email: targetEmail, purpose: 'admin-inventory' });
+  sendOtpNotification({ email: targetEmail, otp }).catch((err) => console.error('Inventory email OTP error:', err));
 
   res.json({
     success: true,
-    message: targets.length > 1
-      ? `Inventory authorization OTP dispatched to registered contacts (${targets.join(', ')}). You can enter either OTP code.`
-      : `Inventory authorization OTP dispatched (${targets[0]}).`,
-    targets,
-    target: targets[0],
-    channel
+    message: `Inventory authorization OTP dispatched to ${targetEmail}.`,
+    targets: [targetEmail],
+    target: targetEmail,
+    channel: 'email'
   });
 });
 
@@ -842,40 +891,27 @@ router.post('/admin/request-decommission-otp', async (req, res) => {
   const admin = await requireFleetManagerOrAdmin(req, res);
   if (!admin) return;
   const { drone_id, channel: rawChannel } = req.body || {};
-  const channel = (typeof rawChannel === 'string' ? rawChannel.toLowerCase().trim() : 'both');
-  const otp = crypto.randomInt(100000, 1000000).toString();
-  const targets: string[] = [];
-
-  const shouldSendEmail = (channel === 'email' || channel === 'both') && admin.email;
-  const shouldSendPhone = (channel === 'phone' || channel === 'both') && admin.phone;
-
-  if (shouldSendEmail) {
-    const targetEmail = admin.email.toLowerCase().trim();
-    await fileDB.saveOTP(targetEmail, otp, { purpose: 'admin-decommission', adminId: admin.id, drone_id });
-    sendOtpNotification({ email: targetEmail, otp }).catch((err) => console.error('Decommission authorization email OTP error:', err));
-    targets.push(targetEmail);
-  }
-
-  if (shouldSendPhone) {
-    const cleanPhone = admin.phone.replace(/[^0-9]/g, '').slice(-10);
-    const fullPhone = `+91${cleanPhone}`;
-    await fileDB.saveOTP(cleanPhone, otp, { purpose: 'admin-decommission', adminId: admin.id, drone_id });
-    sendOtpNotification({ phone: cleanPhone, otp }).catch((err) => console.error('Decommission authorization OTP error:', err));
-    targets.push(`+91 ${cleanPhone}`);
-  }
-
-  if (!targets.length) {
-    res.status(400).json({ error: 'The administrator account has no registered email or phone for verification.' });
+  const channel = (typeof rawChannel === 'string' ? rawChannel.toLowerCase().trim() : 'email');
+  if (channel === 'phone') {
+    res.status(400).json({ error: 'Phone OTP is not supported. Decommission OTP is sent by email only.' });
     return;
   }
+  const targetEmail = admin.email ? admin.email.toLowerCase().trim() : '';
+  if (!targetEmail) {
+    res.status(400).json({ error: 'The administrator account has no registered email for verification.' });
+    return;
+  }
+  const otp = crypto.randomInt(100000, 1000000).toString();
+  await fileDB.saveOTP(targetEmail, otp, { purpose: 'admin-decommission', adminId: admin.id, drone_id });
+  sendOtpNotification({ email: targetEmail, otp }).catch((err) => console.error('Decommission authorization email OTP error:', err));
 
-  console.log(`[admin] Decommission OTP for drone ${drone_id || 'UAV'}: ${otp} dispatched to ${targets.join(' & ')}`);
+  console.log(`[admin] Decommission OTP for drone ${drone_id || 'UAV'} dispatched to ${targetEmail}`);
   res.json({
     success: true,
-    message: `Decommission authorization OTP dispatched to ${targets.join(' and ')}. You can enter the OTP received on either Email or SMS.`,
-    targets,
-    target: targets[0],
-    channel
+    message: `Decommission authorization OTP dispatched to ${targetEmail}.`,
+    targets: [targetEmail],
+    target: targetEmail,
+    channel: 'email'
   });
 });
 
@@ -925,6 +961,18 @@ router.post('/admin/provision-user', async (req, res) => {
   const rolePrefix = role === 'admin' ? 'ADM' : role === 'fleet_manager' ? 'FLT' : role === 'dispatcher' ? 'DSP' : role === 'support' ? 'SUPP' : role === 'pilot' || role === 'delivery' ? 'PLT' : 'CUS';
   const tempPass = temporaryPassword.trim();
 
+  const isDeliveryRole = role === 'pilot' || role === 'delivery';
+  const isTeamLead = isDeliveryRole ? Boolean(req.body.is_team_lead) : false;
+  let teamLeadId: string | null = null;
+  if (isDeliveryRole && !isTeamLead && typeof req.body.team_lead_id === 'string' && req.body.team_lead_id.trim()) {
+    const leadCandidate = await fileDB.findUserById(req.body.team_lead_id.trim());
+    if (!leadCandidate || !['pilot', 'delivery'].includes(leadCandidate.role) || !leadCandidate.is_team_lead || leadCandidate.status !== 'active') {
+      res.status(400).json({ error: 'Selected Team Lead must be an active delivery/pilot Team Lead account.' });
+      return;
+    }
+    teamLeadId = leadCandidate.id;
+  }
+
   const newUser = {
     id: `IW-${rolePrefix}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
     name: name.trim(),
@@ -936,6 +984,8 @@ router.post('/admin/provision-user', async (req, res) => {
     status: 'active',
     password: tempPass,
     must_change_password: true, // Forces first-time password change on login!
+    is_team_lead: isTeamLead,
+    team_lead_id: teamLeadId,
     dl_id: req.body.dl_id || '',
     employee_id: req.body.employee_id || '',
     vehicle_id: req.body.vehicle_id || '',
@@ -1045,7 +1095,7 @@ router.post('/admin/resend-credentials-email', async (req, res) => {
   });
 });
 
-router.post('/auth/first-time-change-password', async (req, res) => {
+router.post('/auth/first-time-change-password', authLimiter, async (req, res) => {
   const { userId, target, otp, newPassword } = req.body;
   if (!userId || !newPassword || typeof otp !== 'string' || !otp.trim()) {
     res.status(400).json({ error: 'User ID, OTP code, and new password are required' });
@@ -1156,7 +1206,7 @@ router.post('/profile/request-change-password-otp', async (req, res) => {
     const cleanCurrent = currentPassword.toString().replace(/\s+/g, '');
     const validCurrent = user.password_hash
       ? await fileDB.verifyPassword(cleanCurrent, user.password_hash)
-      : (cleanCurrent === user.password && user.password);
+      : false;
 
     if (!validCurrent) {
       res.status(400).json({ success: false, error: 'Incorrect current password. Please verify and try again.' });
@@ -1182,7 +1232,7 @@ router.post('/profile/request-change-password-otp', async (req, res) => {
       console.error('[mail] Password Change OTP error:', err)
     );
 
-    console.log(`[security] Password Change OTP generated for ${user.name} (${targetEmail}): ${otp}`);
+    console.log(`[security] Password Change OTP generated for ${user.name} (${targetEmail})`);
 
     res.json({
       success: true,
@@ -1319,19 +1369,18 @@ router.post('/auth/forgot-password-request', authLimiter, async (req, res) => {
       adminGenerated: false
     }).catch((err) => console.error('[mail] Temporary password dispatch failed:', err));
 
-    console.log(`[auth] 10-Minute Temporary Password dispatched for ${user.name} (${targetEmail}): ${tempPass}`);
+    console.log(`[auth] 10-Minute Temporary Password dispatched for ${user.name} (${maskEmail(targetEmail)})`);
 
     res.json({
       success: true,
-      message: `A 10-minute temporary password has been dispatched to ${targetEmail}. Please log in and change your password in your profile immediately.`,
-      temp_password: tempPass // For demo convenience
+      message: `A 10-minute temporary password has been dispatched to ${maskEmail(targetEmail)}. Please check your inbox and change your password immediately after logging in.`
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Failed to process forgot password request' });
   }
 });
 
-router.post('/auth/forgot-password/send-otp', async (req, res) => {
+router.post('/auth/forgot-password/send-otp', otpLimiter, async (req, res) => {
   try {
     const { identifier, email, phone } = req.body;
     const rawInput = (identifier || email || phone || '').toString().trim();
@@ -1383,7 +1432,7 @@ router.post('/auth/forgot-password/send-otp', async (req, res) => {
   }
 });
 
-router.post('/auth/forgot-password/verify-and-reset', async (req, res) => {
+router.post('/auth/forgot-password/verify-and-reset', authLimiter, async (req, res) => {
   try {
     const { identifier, otp, newPassword } = req.body;
     const rawInput = (identifier || '').toString().trim();
@@ -1490,7 +1539,7 @@ router.post('/admin/generate-temp-password', async (req, res) => {
       }).catch((err) => console.error('[mail] Admin temporary password dispatch failed:', err));
     }
 
-    console.log(`[admin] Admin ${admin.name} generated 10-minute temporary password for ${user.name} (${user.email}): ${tempPass}`);
+    console.log(`[admin] Admin ${admin.name} generated 10-minute temporary password for ${user.name} (${maskEmail(user.email || '')})`);
 
     res.json({
       success: true,
@@ -1563,8 +1612,8 @@ router.post('/drones', async (req, res) => {
     altitude_m: 0,
     payload_kg: Number(payload_kg) || 5,
     current_city: current_city || 'Noida Sector 62 Facility',
-    lat: 28.5355 + (Math.random() - 0.5) * 0.1,
-    lng: 77.391 + (Math.random() - 0.5) * 0.1,
+    lat: req.body?.lat != null && req.body?.lat !== '' && Number.isFinite(Number(req.body.lat)) ? Number(req.body.lat) : null,
+    lng: req.body?.lng != null && req.body?.lng !== '' && Number.isFinite(Number(req.body.lng)) ? Number(req.body.lng) : null,
     deliveries_today: 0,
     assigned_order: null,
     created_at: new Date().toISOString()
@@ -1610,8 +1659,8 @@ router.post('/drones/bulk', async (req, res) => {
         speed_kmh: 0,
         altitude_m: 0,
         current_city: typeof d?.current_city === 'string' && d.current_city.trim() ? d.current_city.trim() : current_city || 'Noida Sector 62 Facility',
-        lat: 28.5355 + (Math.random() - 0.5) * 0.1,
-        lng: 77.391 + (Math.random() - 0.5) * 0.1,
+        lat: d?.lat != null && d?.lat !== '' && Number.isFinite(Number(d.lat)) ? Number(d.lat) : null,
+        lng: d?.lng != null && d?.lng !== '' && Number.isFinite(Number(d.lng)) ? Number(d.lng) : null,
         deliveries_today: 0,
         assigned_order: null,
         created_at: new Date().toISOString()
@@ -1641,8 +1690,8 @@ router.post('/drones/bulk', async (req, res) => {
         speed_kmh: 0,
         altitude_m: 0,
         current_city: city,
-        lat: 28.5355 + (Math.random() - 0.5) * 0.1,
-        lng: 77.391 + (Math.random() - 0.5) * 0.1,
+        lat: null,
+        lng: null,
         deliveries_today: 0,
         assigned_order: null,
         created_at: new Date().toISOString()
@@ -1836,17 +1885,16 @@ router.post('/profile/send-verify-otp', async (req, res) => {
   }
 
   if (target === 'phone') {
+    if (!decoded.email) {
+      res.status(400).json({ error: 'Phone OTP is not supported. Add a registered email address to verify changes.' });
+      return;
+    }
     const cleanPhone = value.replace(/[^0-9]/g, '').slice(-10);
     const fullPhone = `+91${cleanPhone}`;
-    await fileDB.saveOTP(cleanPhone, otp, { phone: fullPhone, purpose: 'profile-verification' });
+    await fileDB.saveOTP(decoded.email, otp, { phone: fullPhone, purpose: 'profile-verification' });
+    sendOtpNotification({ email: decoded.email, otp }).catch((err) => console.error('Profile phone verify email error:', err));
 
-    if (decoded.email) {
-      await fileDB.saveOTP(decoded.email, otp, { phone: fullPhone, purpose: 'profile-verification' });
-      sendOtpNotification({ email: decoded.email, phone: cleanPhone, otp }).catch((err) => console.error('Profile phone verify email error:', err));
-    }
-
-    const masked = decoded.email ? maskEmail(decoded.email) : fullPhone;
-    res.json({ message: `Verification code dispatched to your registered email (${masked})` });
+    res.json({ message: `Verification code dispatched to your registered email (${maskEmail(decoded.email)})` });
     return;
   }
 
@@ -1945,6 +1993,8 @@ router.get('/dispatch/dashboard', async (req, res) => {
       station: u.station || 'IndoFleet Hub',
       dl_id: u.dl_id || u.metadata?.dl_id || '',
       vehicle_id: u.vehicle_id || u.metadata?.vehicle_id || '',
+      is_team_lead: Boolean(u.is_team_lead),
+      team_lead_id: u.team_lead_id || null,
       status: u.status,
       active_assigned_count: allOrders.filter((o: any) => (o.assigned_pilot_id === u.id || o.pilot_assigned === u.name) && ['assigned', 'in-flight'].includes(o.status)).length
     }));
@@ -1978,8 +2028,8 @@ router.post('/dispatch/request-otp', async (req, res) => {
   const dispatcher = await requireDispatchOperator(req, res);
   if (!dispatcher) return;
   const { order_id: orderId, drone_ids: inputDroneIds, channel } = req.body || {};
-  if (typeof orderId !== 'string' || !Array.isArray(inputDroneIds) || !inputDroneIds.length || !['email', 'phone'].includes(channel)) {
-    res.status(400).json({ error: 'Choose one booking, at least one booked drone, and an OTP delivery method.' });
+  if (typeof orderId !== 'string' || !Array.isArray(inputDroneIds) || !inputDroneIds.length || channel !== 'email') {
+    res.status(400).json({ error: 'Choose one booking, at least one booked drone, and email OTP verification.' });
     return;
   }
   const droneIds = [...new Set(inputDroneIds.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0).map((id: string) => id.trim()))].sort();
@@ -2003,9 +2053,9 @@ router.post('/dispatch/request-otp', async (req, res) => {
     res.status(409).json({ error: 'Only undispatched drones reserved for this booking can be dispatched.' });
     return;
   }
-  const target = channel === 'email' ? dispatcher.email : dispatcher.phone;
+  const target = dispatcher.email;
   if (!target) {
-    res.status(400).json({ error: `Your dispatcher account has no registered ${channel} for OTP verification.` });
+    res.status(400).json({ error: 'Your dispatcher account has no registered email for OTP verification.' });
     return;
   }
   const otp = crypto.randomInt(100000, 1000000).toString();
@@ -2017,23 +2067,22 @@ router.post('/dispatch/request-otp', async (req, res) => {
     dispatcher_id: dispatcher.id
   });
   const delivered = await sendOtpNotification({
-    email: channel === 'email' ? target : undefined,
-    phone: channel === 'phone' ? target.replace(/[^0-9]/g, '').slice(-10) : undefined,
+    email: target,
     otp
   });
   if (!delivered) {
-    res.status(503).json({ error: `Could not deliver the dispatch OTP by ${channel}. Check your ${channel === 'email' ? 'Gmail SMTP' : 'Firebase'} credentials and try again.` });
+    res.status(503).json({ error: 'Could not deliver the dispatch OTP by email. Check your Gmail SMTP credentials and try again.' });
     return;
   }
-  res.json({ success: true, message: `Dispatch verification code sent to your registered ${channel}.`, channel });
+  res.json({ success: true, message: 'Dispatch verification code sent to your registered email.', channel: 'email' });
 });
 
 router.post('/dispatch/confirm', async (req, res) => {
   const dispatcher = await requireDispatchOperator(req, res);
   if (!dispatcher) return;
   const { order_id: orderId, drone_ids: inputDroneIds, channel, otp } = req.body || {};
-  if (typeof orderId !== 'string' || !Array.isArray(inputDroneIds) || !inputDroneIds.length || !['email', 'phone'].includes(channel) || typeof otp !== 'string') {
-    res.status(400).json({ error: 'Booking, selected drones, OTP method, and verification code are required.' });
+  if (typeof orderId !== 'string' || !Array.isArray(inputDroneIds) || !inputDroneIds.length || channel !== 'email' || typeof otp !== 'string') {
+    res.status(400).json({ error: 'Booking, selected drones, email OTP method, and verification code are required.' });
     return;
   }
   const droneIds = [...new Set(inputDroneIds.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0).map((id: string) => id.trim()))].sort();
@@ -2113,7 +2162,9 @@ router.get('/store/products', async (_req, res) => {
 router.get('/store/orders', async (req, res) => {
   const user = await requireCustomer(req, res);
   if (!user) return;
-  const orders = (await fileDB.getOrders()).filter((order) => order.creator_id === user.id && order.order_type === 'drone_purchase');
+  const orders = (await fileDB.getOrders())
+    .filter((order) => order.creator_id === user.id && order.order_type === 'drone_purchase')
+    .map((order) => stripOrderOtpSecrets(order, true));
   res.json({ orders, total: orders.length });
 });
 
@@ -2259,8 +2310,6 @@ router.post('/store/orders', async (req, res) => {
     estimated_delivery: null,
     created_at: now.toISOString(),
     delivery_data: {
-      customer_delivery_otp: crypto.randomInt(100000, 1000000).toString(),
-      customer_delivery_otp_expires_at: Date.now() + 7 * 24 * 60 * 60 * 1000,
       booking_source: 'store_web'
     },
     timeline: [
@@ -2275,13 +2324,6 @@ router.post('/store/orders', async (req, res) => {
   let savedOrder: any;
   try {
     savedOrder = await fileDB.createBooking(order);
-    if (savedOrder && savedOrder.delivery_data?.customer_delivery_otp) {
-      customerDeliveryOtps[orderId] = {
-        otp: savedOrder.delivery_data.customer_delivery_otp,
-        orderId,
-        expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000
-      };
-    }
   } catch (error) {
     if (error instanceof Error && error.message.includes('Requested inventory is no longer available')) {
       res.status(409).json({ error: 'Some selected drones were just booked. Please refresh the catalog and try again.' });
@@ -2308,10 +2350,8 @@ router.post('/store/orders/:id/cancel', async (req, res) => {
     order &&
     ((order.creator_id && order.creator_id === user.id) ||
      (order.customer_id && order.customer_id === user.id) ||
-     (userEmailNorm && orderCustEmailNorm && (userEmailNorm === orderCustEmailNorm || orderCustEmailNorm.includes(userEmailNorm) || userEmailNorm.includes(orderCustEmailNorm))) ||
-     (userPhoneClean && orderPhoneClean && userPhoneClean === orderPhoneClean) ||
-     (userCleanName && orderCustName && (userCleanName === orderCustName || orderCustName.includes(userCleanName) || userCleanName.includes(orderCustName))) ||
-     user.role === 'customer');
+     (userEmailNorm && orderCustEmailNorm && userEmailNorm === orderCustEmailNorm) ||
+     (userPhoneClean.length === 10 && orderPhoneClean.length === 10 && userPhoneClean === orderPhoneClean));
 
   if (!order || !isOwner) {
     res.status(404).json({ error: 'Booking not found.' });
@@ -2358,15 +2398,13 @@ router.post('/store/orders/:id/cancel', async (req, res) => {
     ]
   });
 
-  for (const dId of dronesToRelease) {
-    try {
-      await fileDB.updateDrone(dId, {
-        status: 'idle',
-        assigned_order: null,
-        assigned_client: null
-      });
-    } catch {}
-  }
+  try {
+    await fileDB.batchUpdateDrones(dronesToRelease, {
+      status: 'idle',
+      assigned_order: null,
+      assigned_client: null
+    });
+  } catch {}
   apiCache.invalidate('delivery');
 
   sendOrderStatusEmail(updated, 'cancelled').catch((err) => console.error('Cancel email error:', err));
@@ -2425,7 +2463,7 @@ router.post('/orders', async (req, res) => {
   const orderSuffix = `${Date.now().toString().slice(-5)}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
   const orderId = `DSP-${currentYear}-${orderSuffix}`;
 
-  const challanNo = `CHL-${currentYear}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+  const challanNo = `CHL-${currentYear}-${String(crypto.randomInt(1000, 10000))}`;
   const estimatedDelivery = new Date(now.getTime() + 48 * 3600 * 1000); // 48 hours transit avg
 
   let dropLat = Number(req.body.drop_lat ?? req.body.destination_lat);
@@ -2524,7 +2562,13 @@ router.get('/orders', async (req, res) => {
   const allOrders = await fileDB.getOrders();
 
   if (user.role === 'admin' || user.role === 'dispatcher' || user.role === 'fleet_manager') {
-    res.json({ orders: allOrders, total: allOrders.length });
+    const activeOrders = await fileDB.getActiveOrders();
+    res.json({
+      orders: allOrders.map((order: any) => stripOrderOtpSecrets(order)),
+      total: allOrders.length,
+      active_orders: activeOrders.map((order: any) => stripOrderOtpSecrets(order)),
+      active_total: activeOrders.length
+    });
   } else {
     const userEmail = (user.email || '').toLowerCase().trim();
     const userPhoneClean = (user.phone || '').replace(/[^0-9]/g, '').slice(-10);
@@ -2536,7 +2580,10 @@ router.get('/orders', async (req, res) => {
         (o.pilot_id && o.pilot_id === user.id) ||
         (userEmail && o.pilot_email && o.pilot_email.toLowerCase() === userEmail)
     );
-    res.json({ orders: myOrders, total: myOrders.length });
+    const ordersWithoutOtpSecrets = myOrders.map((order: any) =>
+      stripOrderOtpSecrets(order, user.role === 'customer')
+    );
+    res.json({ orders: ordersWithoutOtpSecrets, total: ordersWithoutOtpSecrets.length });
   }
 });
 
@@ -2700,8 +2747,8 @@ router.post('/delivery/actions/request-otp', async (req, res) => {
   const { order_id, action, reason, channel, scheduled_time } = req.body || {};
   if (typeof order_id !== 'string' || !['hold', 'unhold', 'reschedule', 'dispatch', 'delivered', 'cancel'].includes(action)
     || typeof reason !== 'string' || reason.trim().length < 5
-    || !['email', 'phone'].includes(channel)) {
-    res.status(400).json({ error: 'Order, supported action, reason (at least 5 characters), and OTP method are required.' });
+    || channel !== 'email') {
+    res.status(400).json({ error: 'Order, supported action, reason (at least 5 characters), and email OTP method are required.' });
     return;
   }
   const order = await fileDB.findOrderById(order_id);
@@ -2751,9 +2798,9 @@ router.post('/delivery/actions/request-otp', async (req, res) => {
     res.status(409).json({ error: 'A delivery can be marked delivered only after dispatch.' });
     return;
   }
-  const target = channel === 'email' ? operator.email : operator.phone;
+  const target = operator.email;
   if (!target) {
-    res.status(400).json({ error: `Your account has no registered ${channel} for OTP verification.` });
+    res.status(400).json({ error: 'Your account has no registered email for OTP verification.' });
     return;
   }
   const otp = crypto.randomInt(100000, 1000000).toString();
@@ -2767,15 +2814,14 @@ router.post('/delivery/actions/request-otp', async (req, res) => {
     operator_id: operator.id
   });
   const delivered = await sendOtpNotification({
-    email: channel === 'email' ? target : undefined,
-    phone: channel === 'phone' ? target.replace(/[^0-9]/g, '').slice(-10) : undefined,
+    email: target,
     otp
   });
   if (!delivered) {
-    res.status(503).json({ error: `Could not send OTP by ${channel}. Check the configured provider and try again.` });
+    res.status(503).json({ error: 'Could not send OTP by email. Check the configured email provider and try again.' });
     return;
   }
-  res.json({ success: true, message: `Verification code sent by ${channel}.` });
+  res.json({ success: true, message: 'Verification code sent by email.' });
 });
 
 router.post('/delivery/actions/confirm', async (req, res) => {
@@ -2783,7 +2829,7 @@ router.post('/delivery/actions/confirm', async (req, res) => {
   if (!operator) return;
   const { order_id, action, reason, channel, otp } = req.body || {};
   if (typeof order_id !== 'string' || !['hold', 'unhold', 'reschedule', 'dispatch', 'delivered', 'cancel'].includes(action)
-    || typeof reason !== 'string' || reason.trim().length < 5 || !['email', 'phone'].includes(channel)
+    || typeof reason !== 'string' || reason.trim().length < 5 || channel !== 'email'
     || typeof otp !== 'string' || !otp.trim()) {
     res.status(400).json({ error: 'Complete all action and OTP verification fields.' });
     return;
@@ -2907,17 +2953,16 @@ router.post('/delivery/actions/confirm', async (req, res) => {
 });
 
 router.get('/orders/:id', async (req, res) => {
-  const order = await fileDB.findOrderById(req.params.id);
+  const user = await getAuthenticatedUser(req);
+  const isOperator = user && ['admin', 'dispatcher', 'fleet_manager', 'delivery'].includes(user.role);
+  const order = await fileDB.findOrderById(req.params.id, Boolean(isOperator));
   if (!order) {
     res.status(404).json({ error: 'Order not found' });
     return;
   }
 
-  const user = await getAuthenticatedUser(req);
-  const isOperator = user && ['admin', 'dispatcher', 'fleet_manager', 'delivery'].includes(user.role);
-
   if (isOperator) {
-    res.json({ order });
+    res.json({ order: stripOrderOtpSecrets(order) });
   } else {
     res.json({ order: sanitizeOrderForPublic(order) });
   }
@@ -2939,9 +2984,9 @@ router.post('/orders/:id/hold-request-otp', async (req, res) => {
     return;
   }
 
-  const otpTarget = channel === 'phone' && operator.phone ? operator.phone : (operator.email || operator.phone);
+  const otpTarget = operator.email ? operator.email.toLowerCase().trim() : '';
   if (!otpTarget) {
-    res.status(400).json({ error: 'No registered email or phone found on your operator account for verification.' });
+    res.status(400).json({ error: 'No registered email found on your operator account for OTP verification.' });
     return;
   }
 
@@ -2954,18 +2999,16 @@ router.post('/orders/:id/hold-request-otp', async (req, res) => {
     reason: reason.trim()
   });
 
-  if (operator.email) {
-    sendOtpNotification({
-      email: operator.email,
-      otp
-    }).catch((err) => console.error('[mail] Operator Hold OTP error:', err));
-  }
+  sendOtpNotification({
+    email: otpTarget,
+    otp
+  }).catch((err) => console.error('[mail] Operator Hold OTP error:', err));
 
-  console.log(`[OPERATOR HOLD OTP] Order #${order.id} for operator ${operator.name} (${otpTarget}): ${otp}`);
+  console.log(`[OPERATOR HOLD OTP] Order #${order.id} for operator ${operator.name} (${otpTarget})`);
 
   res.json({
     success: true,
-    message: `Security verification OTP sent to ${operator.email || operator.phone}`
+    message: `Security verification OTP sent to ${otpTarget}`
   });
 });
 
@@ -3026,11 +3069,9 @@ router.post('/orders/:id/manage-status', async (req, res) => {
       order.drone_id,
       order.assigned_drone_id
     ])).filter(Boolean);
-    for (const dId of dronesToRelease) {
-      try {
-        await fileDB.updateDrone(dId, { status: 'idle', assigned_order: null, assigned_client: null });
-      } catch {}
-    }
+    try {
+      await fileDB.batchUpdateDrones(dronesToRelease, { status: 'idle', assigned_order: null, assigned_client: null });
+    } catch {}
     apiCache.invalidate('delivery');
   } else if (action === 'reschedule') {
     newStatus = 'rescheduled';
@@ -3139,10 +3180,8 @@ router.post('/orders/:id/cancel', async (req, res) => {
   const isOwnerCustomer =
     (order.creator_id && order.creator_id === user.id) ||
     (order.customer_id && order.customer_id === user.id) ||
-    (userEmailNorm && orderCustEmailNorm && (userEmailNorm === orderCustEmailNorm || orderCustEmailNorm.includes(userEmailNorm) || userEmailNorm.includes(orderCustEmailNorm))) ||
-    (userPhoneClean && orderPhoneClean && userPhoneClean === orderPhoneClean) ||
-    (userCleanName && orderCustName && (userCleanName === orderCustName || orderCustName.includes(userCleanName) || userCleanName.includes(orderCustName))) ||
-    user.role === 'customer';
+    (userEmailNorm && orderCustEmailNorm && userEmailNorm === orderCustEmailNorm) ||
+    (userPhoneClean.length === 10 && orderPhoneClean.length === 10 && userPhoneClean === orderPhoneClean);
 
   if (!isAuthorizedStaff && !isOwnerCustomer) {
     res.status(403).json({ error: 'You do not have permission to cancel this order.' });
@@ -3191,16 +3230,14 @@ router.post('/orders/:id/cancel', async (req, res) => {
     ]
   });
 
-  for (const dId of dronesToRelease) {
-    try {
-      await fileDB.updateDrone(dId, {
-        status: 'idle',
-        assigned_order: null,
-        assigned_client: null
-      });
-    } catch (droneReleaseErr) {
-      console.warn(`[cancelOrder] Note releasing drone ${dId}:`, droneReleaseErr);
-    }
+  try {
+    await fileDB.batchUpdateDrones(dronesToRelease, {
+      status: 'idle',
+      assigned_order: null,
+      assigned_client: null
+    });
+  } catch (droneReleaseErr) {
+    console.warn('[cancelOrder] Note releasing drones:', droneReleaseErr);
   }
   apiCache.invalidate('delivery');
 
@@ -3223,8 +3260,8 @@ router.get('/fleet', async (req, res) => {
         return {
           ...drone,
           status: isOnHold ? 'on-hold' : isFlying ? 'en-route' : 'assigned',
-          speed_kmh: isFlying ? (activeOrder.status === 'taking-off' ? 28 : activeOrder.status === 'approaching' ? 18 : 68) : 0,
-          altitude_m: isFlying ? (activeOrder.status === 'taking-off' ? 30 : activeOrder.status === 'approaching' ? 12 : 95) : isOnHold ? 60 : 0,
+          speed_kmh: isFlying ? Number(activeOrder.speed_kmh ?? drone.speed_kmh ?? 0) : 0,
+          altitude_m: isFlying ? Number(activeOrder.altitude_m ?? drone.altitude_m ?? 0) : 0,
           assigned_order: activeOrder.id,
           current_order: {
             id: activeOrder.id,
@@ -3314,8 +3351,8 @@ router.post('/fleet', async (req, res) => {
     current_city: current_city || 'Noida Sector 62',
     payload_capacity_kg: Number(payload_capacity_kg) || 2.5,
     deliveries_today: 0,
-    lat: 28.5355,
-    lng: 77.391,
+    lat: null,
+    lng: null,
     assigned_order: null
   };
 
@@ -4324,28 +4361,25 @@ router.post('/chatbot/request-id-otp', async (req, res) => {
       }
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-
-    if (cleanEmail) await fileDB.saveOTP(cleanEmail, otp, { email: cleanEmail, phone: linkedPhone ? `+91${linkedPhone}` : undefined });
-    if (cleanPhone) await fileDB.saveOTP(cleanPhone, otp, { phone: `+91${cleanPhone}`, email: linkedEmail || undefined });
-    if (linkedEmail && linkedEmail !== cleanEmail) await fileDB.saveOTP(linkedEmail, otp, { email: linkedEmail, phone: cleanPhone ? `+91${cleanPhone}` : undefined });
-    if (linkedPhone && linkedPhone !== cleanPhone) await fileDB.saveOTP(linkedPhone, otp, { phone: `+91${linkedPhone}`, email: cleanEmail || undefined });
-
-    console.log(`[bot] Verification OTP dispatched to ${cleanEmail || cleanPhone}`);
-
-    const targetEmail = cleanEmail || linkedEmail;
-    if (targetEmail) {
-      sendOtpNotification({ email: targetEmail, otp, phone: cleanPhone || linkedPhone })
-        .then(() => console.log(`[bot] Email sent: OTP delivered to ${targetEmail}`))
-        .catch((err) => console.error('Chatbot email OTP error:', err));
+    const targetEmail = (cleanEmail || linkedEmail || '').toLowerCase().trim();
+    if (!targetEmail) {
+      res.status(400).json({ success: false, message: 'Phone OTP is not supported. Please provide an email address or an account with a registered email.' });
+      return;
     }
 
-    const channelDesc = targetEmail ? maskEmail(targetEmail) : `+91 ${cleanPhone}`;
+    const otp = crypto.randomInt(100000, 1000000).toString();
+
+    await fileDB.saveOTP(targetEmail, otp, { email: targetEmail });
+    sendOtpNotification({ email: targetEmail, otp })
+      .then(() => console.log(`[bot] Email sent: OTP delivered to ${targetEmail}`))
+      .catch((err) => console.error('Chatbot email OTP error:', err));
+
+    const channelDesc = maskEmail(targetEmail);
 
     res.json({
       success: true,
       channel: 'email',
-      identifier: isEmail ? cleanEmail : cleanPhone,
+      identifier: isEmail ? cleanEmail : targetEmail,
       message: `A 6-digit verification code has been dispatched to ${channelDesc}.`
     });
   } catch (err: any) {
@@ -4549,7 +4583,7 @@ router.post('/chatbot/lookup-order', authLimiter, async (req, res) => {
 
 const activeSosAlerts: any[] = [];
 const dispatcherHandoverOtps: Record<string, { otp: string; orderId: string; expiresAt: number }> = {};
-const customerDeliveryOtps: Record<string, { otp: string; orderId: string; expiresAt: number }> = {};
+const customerDeliveryOtps: Record<string, { otp: string; orderId: string; requestedAt: number; expiresAt: number }> = {};
 
 function getTodayStartIso() {
   const d = new Date();
@@ -4557,7 +4591,7 @@ function getTodayStartIso() {
   return d.toISOString();
 }
 
-router.post('/pilot/login', async (req, res) => {
+router.post('/pilot/login', authLimiter, async (req, res) => {
   try {
     const { email, phone, password } = req.body;
     if ((!email && !phone) || !password) {
@@ -4599,7 +4633,7 @@ router.post('/pilot/login', async (req, res) => {
 
     const validPassword = user.password_hash
       ? await fileDB.verifyPassword(cleanPass, user.password_hash)
-      : (cleanPass === user.password && user.password);
+      : false;
 
     if (!validPassword) {
       res.status(401).json({ success: false, error: 'Invalid password. Please check and retry.' });
@@ -4647,7 +4681,7 @@ router.post('/pilot/change-password', async (req, res) => {
       }
       const validOld = user.password_hash
         ? await fileDB.verifyPassword(oldPassword, user.password_hash)
-        : (oldPassword === user.password && user.password);
+        : false;
       if (!validOld) {
         res.status(400).json({ success: false, error: 'Incorrect existing password.' });
         return;
@@ -4675,13 +4709,27 @@ router.post('/pilot/change-password', async (req, res) => {
 
 router.get('/pilot/dashboard', async (req, res) => {
   try {
-    const pilotId = (req.query.pilotId as string) || '';
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser) {
+      res.status(401).json({ success: false, error: 'An active session is required.' });
+      return;
+    }
+    if (!['pilot', 'delivery', 'admin', 'dispatcher', 'fleet_manager'].includes(authUser.role)) {
+      res.status(403).json({ success: false, error: 'Not authorized to access delivery dashboard.' });
+      return;
+    }
+    const isOps = ['admin', 'dispatcher', 'fleet_manager'].includes(authUser.role);
+    const pilotId = isOps ? ((req.query.pilotId as string) || '') : String(authUser.id);
+    const userEmail = String(authUser.email || '').trim().toLowerCase();
     const orders = await fileDB.getOrders();
     const todayStart = getTodayStartIso();
 
-    const pilotOrders = pilotId
-      ? orders.filter((o: any) => o.assigned_pilot_id === pilotId || o.pilot_assigned === pilotId || !o.assigned_pilot_id)
-      : orders;
+    const pilotOrders = isOps
+      ? (pilotId ? orders.filter((o: any) => o.assigned_pilot_id === pilotId || o.pilot_assigned === pilotId) : orders)
+      : orders.filter((o: any) =>
+          String(o.assigned_pilot_id || '') === pilotId ||
+          (userEmail && String(o.pilot_email || '').trim().toLowerCase() === userEmail)
+        );
 
     const totalAssigned = pilotOrders.filter((o: any) => ['pending', 'assigned', 'taking-off', 'in-flight', 'out-for-delivery'].includes(o.status)).length;
     const totalDelivered = pilotOrders.filter((o: any) => o.status === 'delivered').length;
@@ -4722,13 +4770,17 @@ router.get('/pilot/dashboard', async (req, res) => {
           longitude: Number(o.pickup_lng) || 77.3661,
           name: o.pickup_address || 'Central Dispatch Hub (Sector 60, Noida)'
         },
-        destination_location: o.destination_location || {
-          latitude: Number(o.delivery_lat) || Number(o.drop_lat) || 28.6280,
-          longitude: Number(o.delivery_lng) || Number(o.drop_lng) || 77.3750,
-          address: o.drop_address || o.delivery_address || 'Delivery Destination'
-        },
-        delivery_lat: Number(o.delivery_lat) || Number(o.drop_lat) || (o.destination_location?.latitude) || 28.6280,
-        delivery_lng: Number(o.delivery_lng) || Number(o.drop_lng) || (o.destination_location?.longitude) || 77.3750,
+        destination_location: o.destination_location || (
+          (Number.isFinite(Number(o.delivery_lat ?? o.drop_lat)) && Number.isFinite(Number(o.delivery_lng ?? o.drop_lng)))
+            ? {
+                latitude: Number(o.delivery_lat ?? o.drop_lat),
+                longitude: Number(o.delivery_lng ?? o.drop_lng),
+                address: o.drop_address || o.delivery_address || 'Delivery Destination'
+              }
+            : null
+        ),
+        delivery_lat: Number(o.delivery_lat) || Number(o.drop_lat) || (o.destination_location?.latitude) || null,
+        delivery_lng: Number(o.delivery_lng) || Number(o.drop_lng) || (o.destination_location?.longitude) || null,
         pickup_lat: Number(o.pickup_lat) || (o.pickup_location?.latitude) || 28.6037,
         pickup_lng: Number(o.pickup_lng) || (o.pickup_location?.longitude) || 77.3661,
         drone_model: o.drone_model || 'UAV',
@@ -4769,13 +4821,17 @@ router.get('/pilot/dashboard', async (req, res) => {
           longitude: Number(o.pickup_lng) || 77.3661,
           name: o.pickup_address || 'Central Dispatch Hub (Sector 60, Noida)'
         },
-        destination_location: o.destination_location || {
-          latitude: Number(o.delivery_lat) || Number(o.drop_lat) || 28.6280,
-          longitude: Number(o.delivery_lng) || Number(o.drop_lng) || 77.3750,
-          address: o.drop_address || o.delivery_address || 'Delivery Destination'
-        },
-        delivery_lat: Number(o.delivery_lat) || Number(o.drop_lat) || (o.destination_location?.latitude) || 28.6280,
-        delivery_lng: Number(o.delivery_lng) || Number(o.drop_lng) || (o.destination_location?.longitude) || 77.3750,
+        destination_location: o.destination_location || (
+          (Number.isFinite(Number(o.delivery_lat ?? o.drop_lat)) && Number.isFinite(Number(o.delivery_lng ?? o.drop_lng)))
+            ? {
+                latitude: Number(o.delivery_lat ?? o.drop_lat),
+                longitude: Number(o.delivery_lng ?? o.drop_lng),
+                address: o.drop_address || o.delivery_address || 'Delivery Destination'
+              }
+            : null
+        ),
+        delivery_lat: Number(o.delivery_lat) || Number(o.drop_lat) || (o.destination_location?.latitude) || null,
+        delivery_lng: Number(o.delivery_lng) || Number(o.drop_lng) || (o.destination_location?.longitude) || null,
         pickup_lat: Number(o.pickup_lat) || (o.pickup_location?.latitude) || 28.6037,
         pickup_lng: Number(o.pickup_lng) || (o.pickup_location?.longitude) || 77.3661,
         drone_model: o.drone_model || '700RPAV',
@@ -4862,15 +4918,27 @@ router.get('/pilot/dashboard', async (req, res) => {
 
 router.get('/pilot/history', async (req, res) => {
   try {
-    const pilotId = (req.query.pilotId as string) || '';
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser) {
+      res.status(401).json({ success: false, error: 'Authentication required. Please log in.' });
+      return;
+    }
+    const isOps = ['admin', 'dispatcher', 'fleet_manager'].includes(authUser.role);
+    const requestedPilotId = (req.query.pilotId as string) || '';
     const orders = await fileDB.getOrders();
-    const pilotOrders = pilotId
-      ? orders.filter((o: any) => o.assigned_pilot_id === pilotId || o.pilot_assigned === pilotId)
-      : orders;
+    const pilotOrders = isOps
+      ? (requestedPilotId
+          ? orders.filter((o: any) => o.assigned_pilot_id === requestedPilotId || o.pilot_id === requestedPilotId || o.pilot_assigned === requestedPilotId)
+          : orders)
+      : orders.filter((o: any) =>
+          o.assigned_pilot_id === authUser.id ||
+          o.pilot_id === authUser.id ||
+          (authUser.email && o.pilot_email && String(o.pilot_email).toLowerCase() === String(authUser.email).toLowerCase())
+        );
 
     const historyOrders = pilotOrders
       .filter((o: any) => ['delivered', 'completed', 'cancelled', 'missed'].includes(o.status))
-      .map((o: any) => ({
+      .map((o: any) => stripOrderOtpSecrets({
         id: o.id,
         order_number: o.order_number || o.id,
         customer_name: o.customer_name || o.client_name || 'Customer',
@@ -4879,20 +4947,28 @@ router.get('/pilot/history', async (req, res) => {
         recipient_name: o.recipient_name || o.customer_name || 'Recipient',
         pickup_address: o.pickup_address || '',
         drop_address: o.drop_address || o.delivery_address || o.destination_address || '',
-        pickup_location: o.pickup_location || {
-          latitude: Number(o.pickup_lat) || 28.6037,
-          longitude: Number(o.pickup_lng) || 77.3661,
-          name: o.pickup_address || 'Central Dispatch Hub (Sector 60, Noida)'
-        },
-        destination_location: o.destination_location || {
-          latitude: Number(o.delivery_lat) || Number(o.drop_lat) || 28.6280,
-          longitude: Number(o.delivery_lng) || Number(o.drop_lng) || 77.3750,
-          address: o.drop_address || o.delivery_address || 'Delivery Destination'
-        },
-        delivery_lat: Number(o.delivery_lat) || Number(o.drop_lat) || (o.destination_location?.latitude) || 28.6280,
-        delivery_lng: Number(o.delivery_lng) || Number(o.drop_lng) || (o.destination_location?.longitude) || 77.3750,
-        pickup_lat: Number(o.pickup_lat) || (o.pickup_location?.latitude) || 28.6037,
-        pickup_lng: Number(o.pickup_lng) || (o.pickup_location?.longitude) || 77.3661,
+        pickup_location: o.pickup_location || (
+          (o.pickup_lat != null && o.pickup_lng != null && Number.isFinite(Number(o.pickup_lat)) && Number.isFinite(Number(o.pickup_lng)))
+            ? {
+                latitude: Number(o.pickup_lat),
+                longitude: Number(o.pickup_lng),
+                name: o.pickup_address || 'Dispatch Hub'
+              }
+            : null
+        ),
+        destination_location: o.destination_location || (
+          (Number.isFinite(Number(o.delivery_lat ?? o.drop_lat)) && Number.isFinite(Number(o.delivery_lng ?? o.drop_lng)))
+            ? {
+                latitude: Number(o.delivery_lat ?? o.drop_lat),
+                longitude: Number(o.delivery_lng ?? o.drop_lng),
+                address: o.drop_address || o.delivery_address || 'Delivery Destination'
+              }
+            : null
+        ),
+        delivery_lat: Number(o.delivery_lat) || Number(o.drop_lat) || (o.destination_location?.latitude) || null,
+        delivery_lng: Number(o.delivery_lng) || Number(o.drop_lng) || (o.destination_location?.longitude) || null,
+        pickup_lat: Number(o.pickup_lat) || (o.pickup_location?.latitude) || null,
+        pickup_lng: Number(o.pickup_lng) || (o.pickup_location?.longitude) || null,
         drone_model: o.drone_model || '700RPAV',
         drone_id: o.drone_id || (o.reserved_inventory_ids || [])[0] || '',
         assigned_drone_id: o.assigned_drone_id || o.drone_id || (o.reserved_inventory_ids || [])[0] || '',
@@ -5008,22 +5084,20 @@ router.post('/orders/:id/assign-pilot-request-otp', async (req, res) => {
 
   const otp = crypto.randomInt(100000, 1000000).toString();
   const targetEmail = operator.email ? operator.email.toLowerCase().trim() : '';
-  const targetPhone = operator.phone ? operator.phone.replace(/[^0-9]/g, '').slice(-10) : '';
 
-  if (targetEmail) {
-    await fileDB.saveOTP(targetEmail, otp, { purpose: `assign-order-${id}` });
-    sendOtpNotification({ email: targetEmail, otp }).catch((err) => console.error('[mail] Dispatcher assignment OTP error:', err));
-  }
-  if (targetPhone) {
-    await fileDB.saveOTP(targetPhone, otp, { purpose: `assign-order-${id}` });
-    sendOtpNotification({ phone: targetPhone, otp }).catch((err) => console.error('[sms] Dispatcher assignment OTP error:', err));
+  if (!targetEmail) {
+    res.status(400).json({ success: false, error: 'Your operator account has no registered email address for assignment OTP.' });
+    return;
   }
 
-  console.log(`[DISPATCH ASSIGNMENT OTP] Order #${id} requested by ${operator.name} (${targetEmail || targetPhone}): ${otp}`);
+  await fileDB.saveOTP(targetEmail, otp, { purpose: `assign-order-${id}` });
+  sendOtpNotification({ email: targetEmail, otp }).catch((err) => console.error('[mail] Dispatcher assignment OTP error:', err));
+
+  console.log(`[DISPATCH ASSIGNMENT OTP] Order #${id} requested by ${operator.name} (${targetEmail})`);
 
   res.json({
     success: true,
-    message: `Assignment authorization OTP dispatched to ${operator.email || operator.phone}`,
+    message: `Assignment authorization OTP dispatched to ${targetEmail}`,
     order_id: id
   });
 });
@@ -5146,112 +5220,72 @@ router.post('/orders/:id/assign-pilot', async (req, res) => {
   }
 });
 
-router.post('/pilot/request-acceptance-otp', async (req, res) => {
+router.post('/pilot/request-acceptance-otp', otpLimiter, async (req, res) => {
   try {
-    const { order_id, pilot_id, pilot_email, pilot_phone } = req.body;
-    if (!order_id) {
-      res.status(400).json({ success: false, error: 'Order ID is required' });
-      return;
-    }
+    const assigned = await requireAssignedPilotOrder(req, res, req.body?.order_id);
+    if (!assigned) return;
+    const { user, order } = assigned;
+    const order_id = order.id;
 
-    const order = await fileDB.findOrderById(order_id);
-    if (!order) {
-      res.status(404).json({ success: false, error: 'Order not found' });
-      return;
-    }
-
-    let deliveryUser: any = null;
-    if (pilot_id) deliveryUser = await fileDB.findUserById(pilot_id);
-    if (!deliveryUser && order.assigned_pilot_id) deliveryUser = await fileDB.findUserById(order.assigned_pilot_id);
-    if (!deliveryUser && pilot_email) deliveryUser = await fileDB.findUserByEmail(pilot_email);
-    if (!deliveryUser && (pilot_phone || order.pilot_phone)) deliveryUser = await fileDB.findUserByPhone(pilot_phone || order.pilot_phone);
-
-    const targetEmail = (pilot_email || deliveryUser?.email || '').toLowerCase().trim();
-    const targetPhone = pilot_phone || deliveryUser?.phone || order.pilot_phone || '';
-
-    if (!targetEmail && !targetPhone) {
-      res.status(400).json({ success: false, error: 'No contact information found for delivery partner to send OTP.' });
+    const targetEmail = String(user.email || '').toLowerCase().trim();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      res.status(409).json({ success: false, error: 'Your account has no registered email address for acceptance OTP.' });
       return;
     }
 
     const acceptanceOtp = crypto.randomInt(100000, 1000000).toString();
-    if (targetEmail) {
-      await fileDB.saveOTP(targetEmail, acceptanceOtp, { purpose: `pilot-acceptance-${order_id}` });
-      sendOtpNotification({ email: targetEmail, otp: acceptanceOtp }).catch(e => console.error('[mail] Pilot acceptance OTP err:', e));
-    }
-    if (targetPhone) {
-      const cleanPhone = targetPhone.replace(/[^0-9]/g, '').slice(-10);
-      await fileDB.saveOTP(cleanPhone, acceptanceOtp, { purpose: `pilot-acceptance-${order_id}` });
+    const delivered = await sendOtpNotification({ email: targetEmail, otp: acceptanceOtp });
+    if (!delivered) {
+      res.status(502).json({ success: false, error: 'Could not deliver acceptance OTP to your registered email.' });
+      return;
     }
 
+    await fileDB.saveOTP(targetEmail, acceptanceOtp, { purpose: `pilot-acceptance-${order_id}` });
     await fileDB.updateOrder(order_id, {
       pilot_acceptance_otp: acceptanceOtp,
       delivery_data: {
         ...(order.delivery_data || {}),
         pilot_acceptance_otp: acceptanceOtp
       }
-    });
+    }, order, false);
 
-    console.log(`[DELIVERY PARTNER ACCEPTANCE OTP] Order #${order_id}: ${acceptanceOtp} -> ${targetEmail || targetPhone}`);
+    console.log(`[DELIVERY PARTNER ACCEPTANCE OTP] Order #${order_id} dispatched to ${maskEmail(targetEmail)}`);
 
     res.json({
       success: true,
-      message: `Acceptance OTP sent to your registered ${targetEmail ? 'email (' + targetEmail + ')' : 'phone'}`,
-      acceptance_otp: acceptanceOtp
+      message: `Acceptance OTP sent to your registered email (${maskEmail(targetEmail)}).`
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Failed to dispatch acceptance OTP' });
   }
 });
 
-router.post('/pilot/accept-order', async (req, res) => {
+router.post('/pilot/accept-order', otpLimiter, async (req, res) => {
   try {
-    const { order_id, otp, pilot_name, pilot_id, pilot_email, pilot_phone, dl_id, vehicle_id } = req.body;
-    if (!order_id || !otp) {
-      res.status(400).json({ success: false, error: 'Order ID and Acceptance OTP are required' });
+    const assigned = await requireAssignedPilotOrder(req, res, req.body?.order_id);
+    if (!assigned) return;
+    const { user: deliveryUser, order } = assigned;
+    const order_id = order.id;
+    const { otp, pilot_name, dl_id, vehicle_id } = req.body || {};
+    if (!otp || typeof otp !== 'string' || !otp.trim()) {
+      res.status(400).json({ success: false, error: 'Acceptance OTP is required' });
       return;
-    }
-
-    const order = await fileDB.findOrderById(order_id);
-    if (!order) {
-      res.status(404).json({ success: false, error: 'Order not found' });
-      return;
-    }
-
-    let deliveryUser: any = null;
-    if (order.assigned_pilot_id) {
-      deliveryUser = await fileDB.findUserById(order.assigned_pilot_id);
-    }
-    if (!deliveryUser && pilot_id) {
-      deliveryUser = await fileDB.findUserById(pilot_id);
-    }
-    if (!deliveryUser && (pilot_phone || order.pilot_phone)) {
-      deliveryUser = await fileDB.findUserByPhone(pilot_phone || order.pilot_phone);
-    }
-    if (!deliveryUser && (pilot_email || order.pilot_email)) {
-      deliveryUser = await fileDB.findUserByEmail(pilot_email || order.pilot_email);
     }
 
     const partnerDl = (dl_id || deliveryUser?.dl_id || deliveryUser?.metadata?.dl_id || '').toString().trim();
     const partnerVehicle = (vehicle_id || deliveryUser?.vehicle_id || deliveryUser?.metadata?.vehicle_id || '').toString().trim();
 
-    const finalPartnerDl = partnerDl || 'DL-VERIFIED';
-    const finalPartnerVehicle = partnerVehicle || order.drone_id || 'IND-DL-772';
+    const finalPartnerDl = partnerDl || '';
+    const finalPartnerVehicle = partnerVehicle || order.vehicle_id || '';
 
-    const cleanOtp = (otp || '').toString().trim();
+    const cleanOtp = otp.trim();
     const expectedOtp = (order.pilot_acceptance_otp || order.delivery_data?.pilot_acceptance_otp || '').toString().trim();
-    const targetEmail = (pilot_email || deliveryUser?.email || '').toLowerCase().trim();
-    const targetPhone = pilot_phone || deliveryUser?.phone || order.pilot_phone || '';
+    const targetEmail = String(deliveryUser?.email || '').toLowerCase().trim();
 
     let isOtpValid = false;
     let failReason = 'Invalid or expired Acceptance OTP. Please tap Request OTP to receive a new code.';
     if (targetEmail) {
       const v = await fileDB.verifyOTP(targetEmail, cleanOtp);
-      if (v.valid) isOtpValid = true;
-      else if (v.reason) failReason = v.reason;
-    }
-    if (!isOtpValid && targetPhone) {
-      const v = await fileDB.verifyOTP(targetPhone.replace(/[^0-9]/g, '').slice(-10), cleanOtp);
       if (v.valid) isOtpValid = true;
       else if (v.reason) failReason = v.reason;
     }
@@ -5277,6 +5311,11 @@ router.post('/pilot/accept-order', async (req, res) => {
       accepted_at: new Date().toISOString(),
       pilot_assigned: pilot_name || deliveryUser?.name || order.pilot_assigned || 'Delivery Partner',
       pilot_phone: deliveryUser?.phone || order.pilot_phone || '',
+      pilot_acceptance_otp: null,
+      delivery_data: {
+        ...(order.delivery_data || {}),
+        pilot_acceptance_otp: null
+      },
       drone_id: effectiveDroneId,
       vehicle_id: finalPartnerVehicle,
       dl_id: finalPartnerDl
@@ -5304,31 +5343,27 @@ router.post('/pilot/accept-order', async (req, res) => {
   }
 });
 
-router.post('/pilot/request-handover-otp', async (req, res) => {
+router.post('/pilot/request-handover-otp', otpLimiter, async (req, res) => {
   try {
-    const { order_id, pilot_name, pilot_id, pilot_email, pilot_phone } = req.body;
-    if (!order_id) {
-      res.status(400).json({ success: false, error: 'Order ID is required' });
+    const assigned = await requireAssignedPilotOrder(req, res, req.body?.order_id);
+    if (!assigned) return;
+    const { user, order } = assigned;
+    const order_id = order.id;
+
+    const targetEmail = String(user.email || '').toLowerCase().trim();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      res.status(409).json({ success: false, error: 'Your account has no registered email address for departure OTP.' });
       return;
     }
-
-    const order = await fileDB.findOrderById(order_id);
-    if (!order) {
-      res.status(404).json({ success: false, error: 'Order not found' });
-      return;
-    }
-
-    let deliveryUser: any = null;
-    if (pilot_id) deliveryUser = await fileDB.findUserById(pilot_id);
-    if (!deliveryUser && order.assigned_pilot_id) deliveryUser = await fileDB.findUserById(order.assigned_pilot_id);
-    if (!deliveryUser && pilot_email) deliveryUser = await fileDB.findUserByEmail(pilot_email);
-    if (!deliveryUser && (pilot_phone || order.pilot_phone)) deliveryUser = await fileDB.findUserByPhone(pilot_phone || order.pilot_phone);
-
-    const targetEmail = (pilot_email || deliveryUser?.email || '').toLowerCase().trim();
-    const targetPhone = pilot_phone || deliveryUser?.phone || order.pilot_phone || '';
 
     const handoverOtp = crypto.randomInt(100000, 1000000).toString();
     const expiresAt = Date.now() + 15 * 60 * 1000; // 15 mins
+
+    const delivered = await sendOtpNotification({ email: targetEmail, otp: handoverOtp });
+    if (!delivered) {
+      res.status(502).json({ success: false, error: 'Could not deliver departure OTP to your registered email.' });
+      return;
+    }
 
     dispatcherHandoverOtps[order_id] = {
       otp: handoverOtp,
@@ -5336,28 +5371,22 @@ router.post('/pilot/request-handover-otp', async (req, res) => {
       expiresAt
     };
 
+    await fileDB.saveOTP(targetEmail, handoverOtp, { purpose: `pilot-departure-${order_id}` });
     await fileDB.updateOrder(order_id, {
+      dispatcher_handover_otp: handoverOtp,
+      dispatcher_handover_otp_expires_at: expiresAt,
       delivery_data: {
         ...(order.delivery_data || {}),
         dispatcher_handover_otp: handoverOtp,
         dispatcher_handover_otp_expires_at: expiresAt
       }
-    });
+    }, order, false);
 
-    if (targetEmail) {
-      await fileDB.saveOTP(targetEmail, handoverOtp, { purpose: `pilot-departure-${order_id}` });
-      sendOtpNotification({ email: targetEmail, otp: handoverOtp }).catch((err) => console.error('[mail] Pilot departure OTP error:', err));
-    }
-    if (targetPhone) {
-      const cleanPhone = targetPhone.replace(/[^0-9]/g, '').slice(-10);
-      await fileDB.saveOTP(cleanPhone, handoverOtp, { purpose: `pilot-departure-${order_id}` });
-    }
-
-    console.log(`[DELIVERY PARTNER DEPARTURE OTP] Order #${order_id}: ${handoverOtp} -> ${targetEmail || targetPhone}`);
+    console.log(`[DELIVERY PARTNER DEPARTURE OTP] Order #${order_id} dispatched to ${maskEmail(targetEmail)}`);
 
     res.json({
       success: true,
-      message: `Departure Authorization OTP dispatched to your registered ${targetEmail ? 'email (' + targetEmail + ')' : 'phone'}.`
+      message: `Departure Authorization OTP dispatched to your registered email (${maskEmail(targetEmail)}).`
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Failed to generate departure OTP' });
@@ -5366,20 +5395,16 @@ router.post('/pilot/request-handover-otp', async (req, res) => {
 
 router.post('/pilot/verify-drone-order', async (req, res) => {
   try {
-    const { order_id, drone_id } = req.body;
-    if (!order_id || !drone_id) {
+    const assigned = await requireAssignedPilotOrder(req, res, req.body?.order_id);
+    if (!assigned) return;
+    const { order } = assigned;
+    const { drone_id } = req.body || {};
+    if (!drone_id) {
       res.status(400).json({ success: false, error: 'order_id and drone_id are required' });
       return;
     }
 
-    const cleanOrderId = String(order_id).trim();
     const cleanDroneId = String(drone_id).trim();
-
-    const order = await fileDB.findOrderById(cleanOrderId);
-    if (!order) {
-      res.status(404).json({ success: false, error: `Order #${cleanOrderId} not found.` });
-      return;
-    }
 
     const normScanned = cleanDroneId.toUpperCase().replace(/[^A-Z0-9-]/g, '');
 
@@ -5470,31 +5495,25 @@ router.post('/pilot/verify-drone-order', async (req, res) => {
 
 router.post('/pilot/verify-handover-and-start-flight', async (req, res) => {
   try {
-    const { order_id, pilot_name, pilot_phone, vehicle_id, initial_lat, initial_lng } = req.body;
-    if (!order_id) {
-      res.status(400).json({ success: false, error: 'Order ID is required' });
-      return;
-    }
-
-    const order = await fileDB.findOrderById(order_id);
-    if (!order) {
-      res.status(404).json({ success: false, error: 'Order not found' });
-      return;
-    }
+    const assigned = await requireAssignedPilotOrder(req, res, req.body?.order_id);
+    if (!assigned) return;
+    const { user, order } = assigned;
+    const order_id = order.id;
+    const { pilot_name, pilot_phone, vehicle_id, initial_lat, initial_lng } = req.body || {};
 
     const now = new Date().toISOString();
     const effectiveFlightDroneId = (Array.isArray(order.reserved_inventory_ids) && order.reserved_inventory_ids.length > 0)
       ? order.reserved_inventory_ids[0]
-      : (order.drone_id && !order.drone_id.includes('@') && !order.drone_id.includes('delivery') ? order.drone_id : (vehicle_id || 'INW-700RPAV-0001'));
+      : (order.drone_id && !order.drone_id.includes('@') && !order.drone_id.includes('delivery') ? order.drone_id : '');
 
     const updated = await fileDB.updateOrder(order_id, {
       status: 'in-flight',
       location_is_live: true,
       dispatched_at: now,
-      pilot_assigned: pilot_name || order.pilot_assigned || 'IndoFleet Pilot',
-      pilot_phone: pilot_phone || order.pilot_phone || '',
+      pilot_assigned: pilot_name || order.pilot_assigned || user.name || 'IndoFleet Pilot',
+      pilot_phone: pilot_phone || order.pilot_phone || user.phone || '',
       drone_id: effectiveFlightDroneId,
-      vehicle_id: vehicle_id || order.vehicle_id || 'IND-DL-772',
+      vehicle_id: vehicle_id || order.vehicle_id || user.vehicle_id || '',
       ...(initial_lat && initial_lng ? {
         last_known_location: `${initial_lat}, ${initial_lng}`,
         current_location_coords: { lat: initial_lat, lng: initial_lng }
@@ -5505,11 +5524,9 @@ router.post('/pilot/verify-handover-and-start-flight', async (req, res) => {
       ? order.reserved_inventory_ids
       : [effectiveFlightDroneId].filter(Boolean);
 
-    for (const dId of departureDrones) {
-      try {
-        await fileDB.updateDrone(dId, { status: 'in-flight', assigned_order: order_id });
-      } catch (dErr) {}
-    }
+    try {
+      await fileDB.batchUpdateDrones(departureDrones, { status: 'in-flight', assigned_order: order_id });
+    } catch {}
 
     const trackingBaseUrl = (process.env.PUBLIC_TRACKING_URL || process.env.FRONTEND_URL || 'https://indo-fleet.vercel.app').replace(/\/+$/, '');
     const trackingUrl = `${trackingBaseUrl}/track?orderId=${order_id}`;
@@ -5537,8 +5554,156 @@ router.post('/pilot/verify-handover-and-start-flight', async (req, res) => {
   }
 });
 
+const ACTIVE_GPS_ORDER_STATUSES = ['pending', 'assigned', 'in-flight', 'in-transit', 'taking-off', 'approaching', 'out-for-delivery'];
+const ROUTE_REFRESH_COOLDOWN_MS = 30_000;
+const ROUTE_REFRESH_ERROR_COOLDOWN_MS = 60_000;
+const ROUTE_REFRESH_LOOKUP_OPTIONS = { attemptTimeoutMs: 2500, totalTimeoutMs: 4000 };
+const MAX_ROUTE_REFRESH_TRACKED = 1000;
+
+const routeRefreshInFlight = new Set<string>();
+const routeRefreshCooldownUntil = new Map<string, number>();
+
+function setRouteRefreshCooldown(orderId: string, durationMs: number) {
+  if (routeRefreshCooldownUntil.size >= MAX_ROUTE_REFRESH_TRACKED) {
+    const now = Date.now();
+    for (const [id, until] of routeRefreshCooldownUntil) {
+      if (until <= now) routeRefreshCooldownUntil.delete(id);
+    }
+    if (routeRefreshCooldownUntil.size >= MAX_ROUTE_REFRESH_TRACKED) {
+      const oldestKey = routeRefreshCooldownUntil.keys().next().value;
+      if (oldestKey !== undefined) routeRefreshCooldownUntil.delete(oldestKey);
+    }
+  }
+  routeRefreshCooldownUntil.set(orderId, Date.now() + durationMs);
+}
+
+function isValidLatLng(lat: number, lng: number): boolean {
+  return Number.isFinite(lat) && Number.isFinite(lng)
+    && lat >= -90 && lat <= 90
+    && lng >= -180 && lng <= 180
+    && (lat !== 0 || lng !== 0);
+}
+
+function extractOrderRoutePoints(order: any) {
+  const pickupLat = Number(order.pickup_lat) || Number(order.pickup_location?.latitude) || 28.6037;
+  const pickupLng = Number(order.pickup_lng) || Number(order.pickup_location?.longitude) || 77.3661;
+  const dropLat = Number(order.drop_lat ?? order.destination_lat ?? order.delivery_lat ?? order.destination_location?.latitude);
+  const dropLng = Number(order.drop_lng ?? order.destination_lng ?? order.delivery_lng ?? order.destination_location?.longitude);
+  const hasDropCoords = isValidLatLng(dropLat, dropLng);
+  const dropAddress = String(order.drop_address || order.destination_address || order.delivery_address || '').trim();
+  return { pickupLat, pickupLng, dropLat, dropLng, hasDropCoords, dropAddress };
+}
+
+async function refreshOrderRouteInBackground(
+  orderId: string,
+  livePoint: { lat: number; lng: number },
+  needsPlannedRoute: boolean,
+  needsReroute: boolean
+) {
+  const order = await fileDB.findOrderById(orderId, false);
+  if (!order || String(order.id) !== orderId) return;
+  if (!ACTIVE_GPS_ORDER_STATUSES.includes(String(order.status || '').toLowerCase())) return;
+
+  let { pickupLat, pickupLng, dropLat, dropLng, hasDropCoords, dropAddress } = extractOrderRoutePoints(order);
+  const routeUpdates: Record<string, any> = {};
+  let encounteredFailure = false;
+
+  if (!hasDropCoords && dropAddress) {
+    const geo = await geocodeAddress(dropAddress, ROUTE_REFRESH_LOOKUP_OPTIONS);
+    if (geo && isValidLatLng(geo.lat, geo.lng)) {
+      dropLat = geo.lat;
+      dropLng = geo.lng;
+      hasDropCoords = true;
+      routeUpdates.drop_lat = dropLat;
+      routeUpdates.drop_lng = dropLng;
+      routeUpdates.destination_lat = dropLat;
+      routeUpdates.destination_lng = dropLng;
+    } else {
+      encounteredFailure = true;
+    }
+  }
+
+  let plannedCoords: [number, number][] = Array.isArray(order.planned_route_coords) ? order.planned_route_coords : [];
+  if (hasDropCoords && needsPlannedRoute && plannedCoords.length < 2) {
+    const baseRoute = await getRoadRoute([pickupLng, pickupLat], [dropLng, dropLat], ROUTE_REFRESH_LOOKUP_OPTIONS);
+    if (baseRoute?.coordinates?.length && baseRoute.coordinates.length >= 2) {
+      plannedCoords = baseRoute.coordinates;
+      routeUpdates.planned_route_coords = plannedCoords;
+      if (!needsReroute && !Array.isArray(order.current_route_coords)) {
+        routeUpdates.current_route_coords = plannedCoords;
+      }
+    } else {
+      encounteredFailure = true;
+    }
+  }
+
+  if (hasDropCoords && needsReroute) {
+    const newRoute = await getRoadRoute([livePoint.lng, livePoint.lat], [dropLng, dropLat], ROUTE_REFRESH_LOOKUP_OPTIONS);
+    if (newRoute?.coordinates?.length && newRoute.coordinates.length >= 2) {
+      routeUpdates.current_route_coords = newRoute.coordinates;
+      routeUpdates.rerouted_at = new Date().toISOString();
+      routeUpdates.recalculated_distance_km = newRoute.distanceKm;
+      routeUpdates.recalculated_duration_mins = newRoute.durationMins;
+    } else {
+      encounteredFailure = true;
+    }
+  }
+
+  if (Object.keys(routeUpdates).length === 0) {
+    setRouteRefreshCooldown(orderId, encounteredFailure ? ROUTE_REFRESH_ERROR_COOLDOWN_MS : ROUTE_REFRESH_COOLDOWN_MS);
+    return;
+  }
+
+  const latestOrder = await fileDB.findOrderById(orderId, false);
+  if (!latestOrder || String(latestOrder.id) !== orderId) return;
+  if (!ACTIVE_GPS_ORDER_STATUSES.includes(String(latestOrder.status || '').toLowerCase())) return;
+
+  const saved = await fileDB.updateOrder(
+    orderId,
+    routeUpdates,
+    latestOrder,
+    false,
+    latestOrder.updated_at ?? null
+  );
+  setRouteRefreshCooldown(orderId, saved && !encounteredFailure ? ROUTE_REFRESH_COOLDOWN_MS : ROUTE_REFRESH_ERROR_COOLDOWN_MS);
+}
+
+function scheduleOrderRouteRefresh(
+  orderId: string,
+  livePoint: { lat: number; lng: number },
+  needsPlannedRoute: boolean,
+  needsReroute: boolean
+) {
+  if (!needsPlannedRoute && !needsReroute) return;
+  const id = String(orderId).trim();
+  if (!id || routeRefreshInFlight.has(id)) return;
+  const cooldownUntil = routeRefreshCooldownUntil.get(id) ?? 0;
+  if (Date.now() < cooldownUntil) return;
+
+  routeRefreshInFlight.add(id);
+  setRouteRefreshCooldown(id, ROUTE_REFRESH_COOLDOWN_MS);
+  void refreshOrderRouteInBackground(id, livePoint, needsPlannedRoute, needsReroute)
+    .catch((err) => {
+      setRouteRefreshCooldown(id, ROUTE_REFRESH_ERROR_COOLDOWN_MS);
+      console.warn(`[GPS-RouteRefresh] Order #${id} background refresh skipped:`, err?.message || err);
+    })
+    .finally(() => {
+      routeRefreshInFlight.delete(id);
+    });
+}
+
 router.post('/pilot/update-location', async (req, res) => {
   try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ success: false, error: 'An active delivery-person session is required.' });
+      return;
+    }
+    if (!['pilot', 'delivery'].includes(user.role)) {
+      res.status(403).json({ success: false, error: 'Only an assigned delivery person can update live location.' });
+      return;
+    }
+
     const {
       order_id,
       latitude,
@@ -5548,94 +5713,101 @@ router.post('/pilot/update-location', async (req, res) => {
       heading,
       battery_pct,
       accuracy,
-      pilot_id,
-      batch
+      timestamp
     } = req.body;
-
-    if (Array.isArray(batch) && batch.length > 0) {
-      console.log(`[GPS-Sync] Order #${order_id} received live coordinate + ${batch.length} recovered offline breadcrumb(s)`);
-    }
 
     if (!order_id || latitude === undefined || longitude === undefined) {
       res.status(400).json({ success: false, error: 'order_id, latitude, and longitude are required' });
       return;
     }
 
-    const order = await fileDB.findOrderById(order_id);
-    if (!order) {
+    const lat = Number(latitude);
+    const lng = Number(longitude);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      res.status(400).json({ success: false, error: 'latitude and longitude must be valid GPS coordinates' });
+      return;
+    }
+
+    const capturedAtMs = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN;
+    const receivedAtMs = Date.now();
+    if (!Number.isFinite(capturedAtMs) || capturedAtMs > receivedAtMs + 30_000 || capturedAtMs < receivedAtMs - 120_000) {
+      res.status(400).json({ success: false, error: 'timestamp must be a recent GPS capture time' });
+      return;
+    }
+
+    const order = await fileDB.findOrderById(String(order_id), false);
+    if (!order || String(order.id) !== String(order_id).trim()) {
       res.status(404).json({ success: false, error: `Order #${order_id} not found` });
       return;
     }
 
+    const normalizePhone = (value: unknown) => String(value || '').replace(/\D/g, '');
+    const matchesAssignedPilot = (candidate: any) => {
+      const assignedId = String(candidate.assigned_pilot_id || '').trim();
+      const assignedEmail = String(candidate.pilot_email || '').trim().toLowerCase();
+      const userEmail = String(user.email || '').trim().toLowerCase();
+      const assignedPhone = normalizePhone(candidate.pilot_phone);
+      const userPhone = normalizePhone(user.phone);
+      if (assignedId) return assignedId === String(user.id);
+      if (assignedEmail) return Boolean(userEmail && assignedEmail === userEmail);
+      return assignedPhone.length >= 10 && userPhone.length >= 10 && assignedPhone.slice(-10) === userPhone.slice(-10);
+    };
+    if (!matchesAssignedPilot(order)) {
+      res.status(403).json({ success: false, error: 'This delivery is not assigned to your account.' });
+      return;
+    }
+
+    if (!ACTIVE_GPS_ORDER_STATUSES.includes(String(order.status || '').toLowerCase())) {
+      res.status(409).json({ success: false, error: 'Location updates are not accepted for a completed or inactive delivery.' });
+      return;
+    }
+
+    const previousCapture = Date.parse(order.last_location_captured_at || order.last_location_updated_at || '');
+    if (Number.isFinite(previousCapture) && capturedAtMs <= previousCapture) {
+      res.status(409).json({ success: false, error: 'A newer GPS update has already been recorded.' });
+      return;
+    }
+
     const now = new Date().toISOString();
-    const hasRealAltitude = altitude != null && Number(altitude) > 0;
+    const capturedAt = new Date(capturedAtMs).toISOString();
+    const optionalNumber = (value: unknown, fallback: number) => {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : fallback;
+    };
+    const parsedBattery = optionalNumber(battery_pct, 95);
+    const parsedAltitude = optionalNumber(altitude, 45);
+    const hasRealAltitude = altitude != null && parsedAltitude > 0 && parsedAltitude <= 30_000;
+    const parsedHeading = optionalNumber(heading, 0);
     const liveLocation = {
-      lat: Number(latitude),
-      lng: Number(longitude),
-      altitude_m: hasRealAltitude ? Number(altitude) : 45,
+      lat,
+      lng,
+      altitude_m: hasRealAltitude ? parsedAltitude : 45,
       is_altitude_estimated: !hasRealAltitude,
-      speed_kmh: speed != null ? Number(speed) : 0,
-      heading_deg: heading != null ? Number(heading) : 0,
-      accuracy_m: accuracy != null ? Number(accuracy) : 5,
-      battery_pct: battery_pct !== undefined ? Number(battery_pct) : 95,
-      pilot_name: pilot_id || 'IndoFleet Pilot',
+      speed_kmh: Math.min(300, Math.max(0, optionalNumber(speed, 0))),
+      heading_deg: ((parsedHeading % 360) + 360) % 360,
+      accuracy_m: Math.min(5_000, Math.max(0, optionalNumber(accuracy, 5))),
+      battery_pct: Math.min(100, Math.max(0, parsedBattery)),
+      pilot_name: user.name || 'Delivery person',
       updated_at: now
     };
 
-    let dropLng = Number(
-      order.drop_lng ??
-      order.destination_lng ??
-      order.delivery_lng ??
-      order.destination_location?.longitude ??
-      order.destination_location?.lng
-    );
-    let dropLat = Number(
-      order.drop_lat ??
-      order.destination_lat ??
-      order.delivery_lat ??
-      order.destination_location?.latitude ??
-      order.destination_location?.lat
-    );
-
-    if (!Number.isFinite(dropLng) || !Number.isFinite(dropLat) || (dropLng === 0 && dropLat === 0)) {
-      const dropAddr = String(order.drop_address || order.destination_address || order.delivery_address || '').trim();
-      if (dropAddr) {
-        const geo = await geocodeAddress(dropAddr);
-        if (geo) {
-          dropLng = geo.lng;
-          dropLat = geo.lat;
-        }
-      }
-    }
-
-    const pickupLng = Number(order.pickup_lng ?? order.pickup_location?.longitude ?? 77.3661);
-    const pickupLat = Number(order.pickup_lat ?? order.pickup_location?.latitude ?? 28.6037);
-
-    let plannedCoords: [number, number][] = Array.isArray(order.planned_route_coords) ? order.planned_route_coords : [];
-    if (plannedCoords.length < 2 && Number.isFinite(dropLng) && Number.isFinite(dropLat) && (dropLng !== 0 || dropLat !== 0)) {
-      const baseRoute = await getRoadRoute([pickupLng, pickupLat], [dropLng, dropLat]);
-      if (baseRoute?.coordinates?.length) {
-        plannedCoords = baseRoute.coordinates;
-      }
-    }
-
+    const plannedCoords: [number, number][] = Array.isArray(order.planned_route_coords) ? order.planned_route_coords : [];
+    const currentRouteCoords: [number, number][] = Array.isArray(order.current_route_coords) ? order.current_route_coords : [];
     let isOffRoute = false;
     let deviationMeters = 0;
-    let reroutedCoords: [number, number][] | null = null;
-    let recalculatedDurationMins: number | null = null;
-    let recalculatedDistanceKm: number | null = null;
+    let needsReroute = false;
+    const needsPlannedRoute = plannedCoords.length < 2;
 
     if (plannedCoords.length >= 2) {
       const devCheck = checkRouteDeviation([liveLocation.lng, liveLocation.lat], plannedCoords, 150);
       isOffRoute = devCheck.isOffRoute;
       deviationMeters = devCheck.deviationMeters;
-
-      if (isOffRoute && Number.isFinite(dropLng) && Number.isFinite(dropLat)) {
-        const newRoute = await getRoadRoute([liveLocation.lng, liveLocation.lat], [dropLng, dropLat]);
-        if (newRoute?.coordinates?.length) {
-          reroutedCoords = newRoute.coordinates;
-          recalculatedDistanceKm = newRoute.distanceKm;
-          recalculatedDurationMins = newRoute.durationMins;
+      if (isOffRoute) {
+        if (currentRouteCoords.length >= 2) {
+          const activeDevCheck = checkRouteDeviation([liveLocation.lng, liveLocation.lat], currentRouteCoords, 150);
+          needsReroute = activeDevCheck.isOffRoute;
+        } else {
+          needsReroute = true;
         }
       }
     }
@@ -5654,19 +5826,23 @@ router.post('/pilot/update-location', async (req, res) => {
       heading_deg: liveLocation.heading_deg,
       battery_pct: liveLocation.battery_pct,
       last_location_updated_at: now,
+      last_location_captured_at: capturedAt,
       location_is_live: true,
-      is_off_route: isOffRoute,
-      route_deviation_meters: deviationMeters,
-      route_status: isOffRoute ? 'deviated' : 'on_track',
-      planned_route_coords: plannedCoords,
-      current_route_coords: reroutedCoords || (isOffRoute ? undefined : plannedCoords),
-      ...(isOffRoute && reroutedCoords ? {
-        rerouted_at: now,
-        recalculated_distance_km: recalculatedDistanceKm,
-        recalculated_duration_mins: recalculatedDurationMins
+      ...(plannedCoords.length >= 2 ? {
+        is_off_route: isOffRoute,
+        route_deviation_meters: deviationMeters,
+        route_status: isOffRoute ? 'deviated' : 'on_track',
+        current_route_coords: needsReroute
+          ? null
+          : (currentRouteCoords.length >= 2 ? currentRouteCoords : plannedCoords)
       } : {}),
       ...(order.status === 'pending' || order.status === 'assigned' ? { status: 'in-flight' } : {})
-    });
+    }, order, false, order.updated_at ?? null);
+
+    if (!updatedOrder) {
+      res.status(409).json({ success: false, error: 'Delivery details changed during this update. The next GPS update will retry.' });
+      return;
+    }
 
     res.json({
       success: true,
@@ -5675,10 +5851,19 @@ router.post('/pilot/update-location', async (req, res) => {
       recorded_location: liveLocation,
       is_off_route: isOffRoute,
       deviation_meters: deviationMeters,
-      route_status: isOffRoute ? 'deviated' : 'on_track',
-      rerouted: Boolean(reroutedCoords),
-      status: updatedOrder?.status || 'in-flight'
+      route_status: plannedCoords.length >= 2 ? (isOffRoute ? 'deviated' : 'on_track') : 'route_pending',
+      rerouted: false,
+      status: updatedOrder.status || 'in-flight'
     });
+
+    if (needsPlannedRoute || needsReroute) {
+      scheduleOrderRouteRefresh(
+        String(order.id),
+        { lat: liveLocation.lat, lng: liveLocation.lng },
+        needsPlannedRoute,
+        needsReroute
+      );
+    }
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Failed to update live location' });
   }
@@ -5686,28 +5871,40 @@ router.post('/pilot/update-location', async (req, res) => {
 
 router.post('/pilot/sos-emergency', async (req, res) => {
   try {
-    const { pilot_name, pilot_phone, vehicle_id, latitude, longitude, battery_pct, audio_base64, notes } = req.body;
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser) {
+      res.status(401).json({ success: false, error: 'An active session is required to trigger SOS.' });
+      return;
+    }
+    const { pilot_name, pilot_phone, vehicle_id, latitude, longitude, battery_pct, audio_base64, notes } = req.body || {};
 
     const parsedLat = Number(latitude);
     const parsedLng = Number(longitude);
+    const hasValidCoords = latitude != null && longitude != null
+      && Number.isFinite(parsedLat) && Number.isFinite(parsedLng)
+      && parsedLat >= -90 && parsedLat <= 90
+      && parsedLng >= -180 && parsedLng <= 180
+      && (parsedLat !== 0 || parsedLng !== 0);
     const parsedBat = Number(battery_pct);
 
-    let normalizedAudio = audio_base64 || null;
-    if (typeof normalizedAudio === 'string' && normalizedAudio.startsWith('data:application/octet-stream;base64,')) {
+    let normalizedAudio: string | null = typeof audio_base64 === 'string' && audio_base64.trim() ? audio_base64.trim() : null;
+    if (normalizedAudio && normalizedAudio.startsWith('data:application/octet-stream;base64,')) {
       normalizedAudio = normalizedAudio.replace('data:application/octet-stream;base64,', 'data:audio/mp4;base64,');
     }
 
     const sosEvent = {
       id: `SOS-${Date.now().toString(36).toUpperCase()}`,
-      pilot_name: pilot_name || 'Pilot',
-      pilot_phone: pilot_phone || '',
-      vehicle_id: vehicle_id || 'UAV-SYS',
-      latitude: Number.isFinite(parsedLat) && (parsedLat !== 0 || Number(longitude) !== 0) ? parsedLat : 28.6046,
-      longitude: Number.isFinite(parsedLng) && (parsedLng !== 0 || Number(latitude) !== 0) ? parsedLng : 77.3687,
-      battery_pct: Number.isFinite(parsedBat) ? parsedBat : 80,
+      pilot_id: authUser.id,
+      pilot_name: String(pilot_name || authUser.name || 'Pilot').trim(),
+      pilot_phone: String(pilot_phone || authUser.phone || '').trim(),
+      vehicle_id: String(vehicle_id || authUser.vehicle_id || '').trim(),
+      latitude: hasValidCoords ? parsedLat : null,
+      longitude: hasValidCoords ? parsedLng : null,
+      location_available: hasValidCoords,
+      battery_pct: Number.isFinite(parsedBat) && parsedBat >= 0 && parsedBat <= 100 ? parsedBat : null,
       audio_base64: normalizedAudio,
       has_audio: Boolean(normalizedAudio),
-      notes: notes || `EMERGENCY BEACON TRIGGERED BY ${pilot_name || 'PILOT'}`,
+      notes: notes || `EMERGENCY BEACON TRIGGERED BY ${pilot_name || authUser.name || 'PILOT'}`,
       timestamp: new Date().toISOString(),
       status: 'active'
     };
@@ -5730,7 +5927,7 @@ router.post('/pilot/sos-emergency', async (req, res) => {
         order_id: null,
         category: 'SOS_EMERGENCY',
         priority: 'urgent',
-        message: `${sosEvent.notes} - Lat/Lng: [${sosEvent.latitude}, ${sosEvent.longitude}] Battery: ${sosEvent.battery_pct}%`,
+        message: `${sosEvent.notes} - Lat/Lng: [${sosEvent.latitude ?? 'N/A'}, ${sosEvent.longitude ?? 'N/A'}] Battery: ${sosEvent.battery_pct ?? 'N/A'}%`,
         status: 'open',
         request_data: {
           sos_id: sosEvent.id,
@@ -5755,12 +5952,14 @@ router.post('/pilot/sos-emergency', async (req, res) => {
       adminEmail,
       pilotName: sosEvent.pilot_name,
       pilotPhone: sosEvent.pilot_phone,
-      vehicleId: sosEvent.vehicle_id,
+      vehicleId: sosEvent.vehicle_id || 'N/A',
       latitude: sosEvent.latitude,
       longitude: sosEvent.longitude,
       batteryPct: sosEvent.battery_pct,
       timestamp: sosEvent.timestamp,
-      audioNote: notes || 'SOS emergency audio feed recorded'
+      audioNote: hasValidCoords
+        ? (notes || 'SOS emergency audio feed recorded')
+        : `${notes || 'SOS emergency triggered'} (GPS fix unavailable at trigger time — call driver immediately!)`
     }).catch((err) => console.error('[mail] SOS email alert error:', err));
 
     res.json({
@@ -5775,8 +5974,12 @@ router.post('/pilot/sos-emergency', async (req, res) => {
 });
 
 router.get('/admin/sos-alerts', async (req, res) => {
-  const admin = await requireAdmin(req, res);
-  if (!admin) return;
+  const opsUser = await requireDeliveryOperator(req, res);
+  if (!opsUser) return;
+  if (!['admin', 'dispatcher', 'fleet_manager'].includes(opsUser.role)) {
+    res.status(403).json({ success: false, error: 'Only Admin, Dispatcher, or Fleet Manager can view SOS alerts.' });
+    return;
+  }
   try {
     const alertsMap = new Map<string, any>();
 
@@ -5823,10 +6026,10 @@ router.get('/admin/sos-alerts', async (req, res) => {
           id,
           pilot_name: rd.pilot_name || r.name || 'Pilot',
           pilot_phone: rd.pilot_phone || r.phone || '',
-          vehicle_id: rd.vehicle_id || 'UAV-SYS',
-          latitude: Number.isFinite(lat) && lat !== 0 ? lat : 28.6046,
-          longitude: Number.isFinite(lng) && lng !== 0 ? lng : 77.3687,
-          battery_pct: Number.isFinite(bat) ? bat : 80,
+          vehicle_id: rd.vehicle_id || '',
+          latitude: Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) ? lat : null,
+          longitude: Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) ? lng : null,
+          battery_pct: Number.isFinite(bat) ? bat : null,
           audio_base64: rd.audio_base64 || r.audio_base64 || null,
           has_audio: Boolean(rd.audio_base64 || r.audio_base64 || rd.has_audio),
           notes: r.message || rd.notes || '',
@@ -5872,8 +6075,12 @@ router.get('/admin/sos-alerts', async (req, res) => {
 });
 
 router.post('/admin/sos-alerts/:id/resolve', async (req, res) => {
-  const admin = await requireAdmin(req, res);
-  if (!admin) return;
+  const opsUser = await requireDeliveryOperator(req, res);
+  if (!opsUser) return;
+  if (!['admin', 'dispatcher', 'fleet_manager'].includes(opsUser.role)) {
+    res.status(403).json({ success: false, error: 'Only Admin, Dispatcher, or Fleet Manager can resolve SOS alerts.' });
+    return;
+  }
   try {
     const { id } = req.params;
     const { resolved_by, notes } = req.body || {};
@@ -5946,155 +6153,190 @@ router.delete('/admin/sos-alerts/:id', async (req, res) => {
   }
 });
 
-const pilotDeliveryOtps: Record<string, { otp: string; orderId: string; expiresAt: number }> = {};
+const DELIVERY_OTP_LIFETIME_MS = 15 * 60 * 1000;
+const pilotDeliveryOtps: Record<string, { otp: string; orderId: string; requestedAt: number; expiresAt: number }> = {};
 
-router.post('/pilot/request-customer-otp', async (req, res) => {
+function getOrderMetaValue(order: any, key: string): any {
+  if (!order || typeof order !== 'object') return undefined;
+  return order[key] !== undefined ? order[key] : order.delivery_data?.[key];
+}
+
+function otpMatches(expected: unknown, provided: unknown): boolean {
+  if (typeof expected !== 'string' || typeof provided !== 'string') return false;
+  const expectedBuf = Buffer.from(expected.trim(), 'utf8');
+  const providedBuf = Buffer.from(provided.trim(), 'utf8');
+  if (expectedBuf.length === 0 || expectedBuf.length !== providedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, providedBuf);
+}
+
+router.post('/pilot/request-customer-otp', otpLimiter, async (req, res) => {
   try {
-    const { order_id } = req.body;
-    if (!order_id) {
-      res.status(400).json({ success: false, error: 'Order ID is required' });
+    const assigned = await requireAssignedPilotOrder(req, res, req.body?.order_id);
+    if (!assigned) return;
+    const { order } = assigned;
+    const orderId = order.id;
+    const customerEmail = String(order.customer_email || order.recipient_email || '').trim().toLowerCase();
+    if (!customerEmail || !customerEmail.includes('@')) {
+      res.status(409).json({ success: false, error: 'The customer has no registered email address for delivery verification.' });
       return;
     }
 
-    const order = await fileDB.findOrderById(order_id);
-    if (!order) {
-      res.status(404).json({ success: false, error: 'Order not found' });
-      return;
-    }
+    const customerOtp = crypto.randomInt(100000, 1000000).toString();
+    const requestedAt = Date.now();
+    const expiresAt = requestedAt + DELIVERY_OTP_LIFETIME_MS;
 
-    const existingOtp = order.delivery_data?.customer_delivery_otp || customerDeliveryOtps[order_id]?.otp;
-    const customerOtp = existingOtp || crypto.randomInt(100000, 1000000).toString();
-    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
-    customerDeliveryOtps[order_id] = {
+    const delivered = await sendOtpNotification({
+      email: customerEmail,
       otp: customerOtp,
-      orderId: order_id,
+      purpose: 'delivery-handover',
+      orderId
+    });
+    if (!delivered) {
+      res.status(502).json({ success: false, error: 'Could not deliver the verification code. Check the customer’s registered email.' });
+      return;
+    }
+
+    await fileDB.updateOrder(orderId, {
+      customer_delivery_otp: customerOtp,
+      customer_delivery_otp_expires_at: expiresAt,
+      customer_delivery_otp_requested_at: requestedAt
+    }, order, false);
+    customerDeliveryOtps[orderId] = {
+      otp: customerOtp,
+      orderId,
+      requestedAt,
       expiresAt
     };
 
-    await fileDB.updateOrder(order_id, {
-      delivery_data: {
-        ...(order.delivery_data || {}),
-        customer_delivery_otp: customerOtp,
-        customer_delivery_otp_expires_at: expiresAt
-      }
-    });
-
-    const customerTarget = order.customer_email || order.customer_phone;
-    if (order.customer_email) {
-      sendOtpNotification({
-        email: order.customer_email,
-        phone: order.customer_phone,
-        otp: customerOtp,
-        purpose: 'delivery-handover',
-        orderId: order_id
-      }).catch((err) => console.error('[mail] Customer OTP error:', err));
-    }
-
-    console.log(`[CUSTOMER DELIVERY OTP] Order #${order_id}: ${customerOtp}`);
-
     res.json({
       success: true,
-      message: `Delivery Verification OTP dispatched to customer (${customerTarget || 'Phone/Email'})`,
-      otp: customerOtp,
-      customer_otp: customerOtp
+      message: 'Delivery verification code sent to the customer’s registered contact.'
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Failed to request customer OTP' });
   }
 });
 
-router.post('/orders/:id/resend-customer-otp', async (req, res) => {
+router.post('/orders/:id/resend-customer-otp', otpLimiter, async (req, res) => {
   try {
-    const { id } = req.params;
-    const order = await fileDB.findOrderById(id);
-    if (!order) {
-      res.status(404).json({ success: false, error: 'Order not found' });
+    const rawId = req.params.id;
+    if (typeof rawId !== 'string' || !rawId.trim()) {
+      res.status(400).json({ success: false, error: 'Order ID is required.' });
       return;
     }
-    const customerOtp = order.delivery_data?.customer_delivery_otp || customerDeliveryOtps[id]?.otp || crypto.randomInt(100000, 1000000).toString();
-    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
-    customerDeliveryOtps[id] = { otp: customerOtp, orderId: id, expiresAt };
+    const id = rawId.trim();
+    const user = await requireCustomer(req, res);
+    if (!user) return;
 
-    await fileDB.updateOrder(id, {
-      delivery_data: {
-        ...(order.delivery_data || {}),
-        customer_delivery_otp: customerOtp,
-        customer_delivery_otp_expires_at: expiresAt
-      }
-    });
-
-    if (order.customer_email) {
-      sendOtpNotification({
-        email: order.customer_email,
-        phone: order.customer_phone,
-        otp: customerOtp,
-        purpose: 'delivery-handover',
-        orderId: id
-      }).catch((err) => console.error('[mail] Customer resend OTP error:', err));
+    const order = await fileDB.findOrderById(id, false);
+    if (!order || String(order.id) !== id.trim()) {
+      res.status(404).json({ success: false, error: 'Order not found.' });
+      return;
+    }
+    const userEmail = String(user.email || '').trim().toLowerCase();
+    const orderEmail = String(order.customer_email || order.recipient_email || '').trim().toLowerCase();
+    const userPhone = String(user.phone || '').replace(/\D/g, '');
+    const orderPhone = String(order.customer_phone || order.recipient_phone || '').replace(/\D/g, '');
+    const isOwner =
+      order.creator_id === user.id ||
+      order.customer_id === user.id ||
+      Boolean(userEmail && orderEmail && userEmail === orderEmail) ||
+      Boolean(userPhone.length >= 10 && orderPhone.length >= 10 && userPhone.slice(-10) === orderPhone.slice(-10));
+    if (!isOwner) {
+      res.status(404).json({ success: false, error: 'Order not found.' });
+      return;
+    }
+    if (['delivered', 'cancelled', 'failed'].includes(String(order.status || '').toLowerCase())) {
+      res.status(409).json({ success: false, error: 'A handover code cannot be resent for a completed or cancelled delivery.' });
+      return;
+    }
+    const customerEmail = String(order.customer_email || order.recipient_email || '').trim().toLowerCase();
+    if (!customerEmail || !customerEmail.includes('@')) {
+      res.status(409).json({ success: false, error: 'No registered email address found for this order.' });
+      return;
     }
 
-    console.log(`[CUSTOMER RESEND OTP] Order #${id}: ${customerOtp}`);
+    const customerOtp = crypto.randomInt(100000, 1000000).toString();
+    const requestedAt = Date.now();
+    const expiresAt = requestedAt + DELIVERY_OTP_LIFETIME_MS;
+
+    const delivered = await sendOtpNotification({
+      email: customerEmail,
+      otp: customerOtp,
+      purpose: 'delivery-handover',
+      orderId: id
+    });
+    if (!delivered) {
+      res.status(502).json({ success: false, error: 'Could not deliver the verification code. Check your registered email.' });
+      return;
+    }
+
+    await fileDB.updateOrder(id, {
+      customer_delivery_otp: customerOtp,
+      customer_delivery_otp_expires_at: expiresAt,
+      customer_delivery_otp_requested_at: requestedAt
+    }, order, false);
+    customerDeliveryOtps[id] = { otp: customerOtp, orderId: id, requestedAt, expiresAt };
 
     res.json({
       success: true,
-      message: `Delivery Verification PIN dispatched to ${order.customer_email || 'your registered contact'}.`
+      message: 'Delivery verification code sent to your registered contact.'
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Failed to resend customer OTP' });
   }
 });
 
-router.post('/pilot/request-pilot-delivery-otp', async (req, res) => {
+router.post('/pilot/request-pilot-delivery-otp', otpLimiter, async (req, res) => {
   try {
-    const { order_id, pilot_email, pilot_phone, pilot_name } = req.body;
-    if (!order_id) {
-      res.status(400).json({ success: false, error: 'Order ID is required' });
-      return;
-    }
-
-    const order = await fileDB.findOrderById(order_id);
-    if (!order) {
-      res.status(404).json({ success: false, error: 'Order not found' });
+    const assigned = await requireAssignedPilotOrder(req, res, req.body?.order_id);
+    if (!assigned) return;
+    const { user, order } = assigned;
+    const orderId = order.id;
+    const pilotEmail = String(user.email || '').trim().toLowerCase();
+    if (!pilotEmail || !pilotEmail.includes('@')) {
+      res.status(409).json({ success: false, error: 'Your account has no registered email address for delivery verification.' });
       return;
     }
 
     const pilotOtp = crypto.randomInt(100000, 1000000).toString();
-    const expiresAt = Date.now() + 15 * 60 * 1000; // 15 mins
-    pilotDeliveryOtps[order_id] = {
+    const requestedAt = Date.now();
+    const expiresAt = requestedAt + DELIVERY_OTP_LIFETIME_MS;
+
+    const delivered = await sendOtpNotification({ email: pilotEmail, otp: pilotOtp });
+    if (!delivered) {
+      res.status(502).json({ success: false, error: 'Could not deliver the verification code. Check your registered email.' });
+      return;
+    }
+
+    await fileDB.updateOrder(orderId, {
+      pilot_delivery_otp: pilotOtp,
+      pilot_delivery_otp_expires_at: expiresAt,
+      pilot_delivery_otp_requested_at: requestedAt
+    }, order, false);
+    pilotDeliveryOtps[orderId] = {
       otp: pilotOtp,
-      orderId: order_id,
+      orderId,
+      requestedAt,
       expiresAt
     };
 
-    await fileDB.updateOrder(order_id, {
-      delivery_data: {
-        ...(order.delivery_data || {}),
-        pilot_delivery_otp: pilotOtp,
-        pilot_delivery_otp_expires_at: expiresAt
-      }
-    });
-
-    if (pilot_email) {
-      sendOtpNotification({ email: pilot_email, otp: pilotOtp }).catch((err) => console.error('[mail] Pilot Delivery OTP error:', err));
-    }
-
-    console.log(`[PILOT SELF DELIVERY OTP] Order #${order_id} for ${pilot_name || 'Pilot'}: ${pilotOtp}`);
-
     res.json({
       success: true,
-      message: `Pilot Verification OTP dispatched to ${pilot_email || pilot_phone || 'Pilot phone/email'}`,
-      otp: pilotOtp,
-      pilot_otp: pilotOtp
+      message: 'Delivery verification code sent to your registered contact.'
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Failed to request pilot OTP' });
   }
 });
 
-router.post('/pilot/complete-delivery', async (req, res) => {
+router.post('/pilot/complete-delivery', otpLimiter, async (req, res) => {
   try {
+    const body = req.body || {};
+    const assigned = await requireAssignedPilotOrder(req, res, body.order_id, true);
+    if (!assigned) return;
+    const { user, order } = assigned;
     const {
-      order_id,
       customer_otp,
       pilot_otp,
       recipient_name,
@@ -6103,60 +6345,79 @@ router.post('/pilot/complete-delivery', async (req, res) => {
       final_latitude,
       final_longitude,
       delivery_notes,
-      pilot_name,
       inspection_id
-    } = req.body;
+    } = body;
 
-    if (!order_id || !recipient_name) {
-      res.status(400).json({ success: false, error: 'Order ID and Recipient Name are required' });
+    if (typeof recipient_name !== 'string' || !recipient_name.trim()) {
+      res.status(400).json({ success: false, error: 'Recipient Name is required.' });
       return;
     }
 
-    const order = await fileDB.findOrderById(order_id);
-    if (!order) {
-      res.status(404).json({ success: false, error: 'Order not found' });
+    const expectedCustomerOtp = getOrderMetaValue(order, 'customer_delivery_otp') || customerDeliveryOtps[order.id]?.otp;
+    const customerOtpExpiresAt = Number(getOrderMetaValue(order, 'customer_delivery_otp_expires_at') ?? customerDeliveryOtps[order.id]?.expiresAt);
+    const customerOtpRequestedAt = Number(getOrderMetaValue(order, 'customer_delivery_otp_requested_at') ?? customerDeliveryOtps[order.id]?.requestedAt);
+    if (
+      !expectedCustomerOtp ||
+      !Number.isFinite(customerOtpExpiresAt) ||
+      !Number.isFinite(customerOtpRequestedAt) ||
+      customerOtpRequestedAt > Date.now() ||
+      customerOtpExpiresAt <= customerOtpRequestedAt ||
+      customerOtpExpiresAt - customerOtpRequestedAt > DELIVERY_OTP_LIFETIME_MS
+    ) {
+      res.status(409).json({ success: false, error: 'A valid customer verification code must be requested before handover.' });
       return;
     }
-
-    const expectedCustomerOtp = order.delivery_data?.customer_delivery_otp || customerDeliveryOtps[order_id]?.otp;
-    const customerOtpExpiresAt = order.delivery_data?.customer_delivery_otp_expires_at || customerDeliveryOtps[order_id]?.expiresAt;
 
     if (!customer_otp || typeof customer_otp !== 'string' || !customer_otp.trim()) {
       res.status(400).json({ success: false, error: 'Customer 6-digit Verification OTP is required' });
       return;
     }
 
-    if (expectedCustomerOtp && customer_otp.trim() !== expectedCustomerOtp.trim()) {
+    if (!otpMatches(expectedCustomerOtp, customer_otp)) {
       res.status(400).json({ success: false, error: 'Invalid Customer Verification OTP. Please ask recipient for the OTP sent to their email/phone.' });
       return;
     }
 
-    if (customerOtpExpiresAt && Date.now() > customerOtpExpiresAt) {
+    if (Date.now() > customerOtpExpiresAt) {
       res.status(400).json({ success: false, error: 'Customer Verification OTP has expired. Please tap Request Customer OTP to regenerate.' });
       return;
     }
 
-    const expectedPilotOtp = order.delivery_data?.pilot_delivery_otp || pilotDeliveryOtps[order_id]?.otp;
-    const pilotOtpExpiresAt = order.delivery_data?.pilot_delivery_otp_expires_at || pilotDeliveryOtps[order_id]?.expiresAt;
+    const expectedPilotOtp = getOrderMetaValue(order, 'pilot_delivery_otp') || pilotDeliveryOtps[order.id]?.otp;
+    const pilotOtpExpiresAt = Number(getOrderMetaValue(order, 'pilot_delivery_otp_expires_at') ?? pilotDeliveryOtps[order.id]?.expiresAt);
+    const pilotOtpRequestedAt = Number(getOrderMetaValue(order, 'pilot_delivery_otp_requested_at') ?? pilotDeliveryOtps[order.id]?.requestedAt);
+    if (
+      !expectedPilotOtp ||
+      !Number.isFinite(pilotOtpExpiresAt) ||
+      !Number.isFinite(pilotOtpRequestedAt) ||
+      pilotOtpRequestedAt > Date.now() ||
+      pilotOtpExpiresAt <= pilotOtpRequestedAt ||
+      pilotOtpExpiresAt - pilotOtpRequestedAt > DELIVERY_OTP_LIFETIME_MS
+    ) {
+      res.status(409).json({ success: false, error: 'A valid delivery-person verification code must be requested before handover.' });
+      return;
+    }
 
     if (!pilot_otp || typeof pilot_otp !== 'string' || !pilot_otp.trim()) {
       res.status(400).json({ success: false, error: 'Pilot Self Verification OTP is required' });
       return;
     }
 
-    if (expectedPilotOtp && pilot_otp.trim() !== expectedPilotOtp.trim()) {
+    if (!otpMatches(expectedPilotOtp, pilot_otp)) {
       res.status(400).json({ success: false, error: 'Invalid Pilot Self Verification OTP. Please tap Request Pilot OTP.' });
       return;
     }
 
-    if (pilotOtpExpiresAt && Date.now() > pilotOtpExpiresAt) {
+    if (Date.now() > pilotOtpExpiresAt) {
       res.status(400).json({ success: false, error: 'Pilot Self Verification OTP has expired. Please tap Request Pilot OTP to regenerate.' });
       return;
     }
 
     const now = new Date().toISOString();
     const effectiveInspectionId = inspection_id || order.inspection_id || null;
-    const updated = await fileDB.updateOrder(order_id, {
+    const postDeliveryInspection = getOrderMetaValue(order, 'post_delivery_inspection');
+    const deliveryPersonInspection = getOrderMetaValue(order, 'delivery_person_inspection');
+    const updated = await fileDB.updateOrder(order.id, {
       status: 'delivered',
       delivered_at: now,
       location_is_live: false,
@@ -6167,8 +6428,21 @@ router.post('/pilot/complete-delivery', async (req, res) => {
       last_known_location: final_latitude && final_longitude ? `${final_latitude}, ${final_longitude}` : order.last_known_location,
       inspection_id: effectiveInspectionId,
       inspection_status: effectiveInspectionId ? 'PASSED' : order.inspection_status || null,
+      customer_delivery_otp: null,
+      customer_delivery_otp_expires_at: null,
+      customer_delivery_otp_requested_at: null,
+      pilot_delivery_otp: null,
+      pilot_delivery_otp_expires_at: null,
+      pilot_delivery_otp_requested_at: null,
+      completed_at: now,
       delivery_data: {
         ...(order.delivery_data || {}),
+        customer_delivery_otp: null,
+        customer_delivery_otp_expires_at: null,
+        customer_delivery_otp_requested_at: null,
+        pilot_delivery_otp: null,
+        pilot_delivery_otp_expires_at: null,
+        pilot_delivery_otp_requested_at: null,
         pod_photo: pod_photo || null,
         digital_signature: digital_signature || null,
         inspection_id: effectiveInspectionId,
@@ -6176,38 +6450,38 @@ router.post('/pilot/complete-delivery', async (req, res) => {
       },
       handover_details: {
         recipient_name: recipient_name.trim(),
-        delivered_by: pilot_name || order.pilot_assigned || 'IndoFleet Pilot',
+        delivered_by: user.name || order.pilot_assigned || 'Delivery person',
         verified_via_customer_otp: true,
         verified_via_pilot_otp: true,
-        inspection_verified: Boolean(effectiveInspectionId || order.delivery_data?.post_delivery_inspection || order.delivery_data?.delivery_person_inspection),
+        inspection_verified: Boolean(effectiveInspectionId || postDeliveryInspection || deliveryPersonInspection),
         inspection_id: effectiveInspectionId,
         delivered_at_coords: final_latitude && final_longitude ? { lat: final_latitude, lng: final_longitude } : null,
         timestamp: now,
         has_pod_photo: Boolean(pod_photo)
       }
-    });
+    }, order);
+    delete customerDeliveryOtps[order.id];
+    delete pilotDeliveryOtps[order.id];
 
     const completedDrones = Array.isArray(order.reserved_inventory_ids) && order.reserved_inventory_ids.length > 0
       ? order.reserved_inventory_ids
       : [order.drone_id].filter(Boolean);
 
-    for (const dId of completedDrones) {
-      try {
-        await fileDB.updateDrone(dId, {
-          status: 'delivered',
-          assigned_order: order_id,
-          delivered_to: recipient_name.trim(),
-          delivered_at: now
-        });
-      } catch (dErr) {}
-    }
+    try {
+      await fileDB.batchUpdateDrones(completedDrones, {
+        status: 'delivered',
+        assigned_order: order.id,
+        delivered_to: recipient_name.trim(),
+        delivered_at: now
+      });
+    } catch {}
 
     const adminEmail = process.env.ADMIN_ALERT_EMAIL || process.env.ADMIN_EMAIL || process.env.SMTP_USER || 'admin@indowings.com';
     sendDeliveryCompletedEmail({
       to: adminEmail,
       orderNumber: order.order_number || order.id,
       recipientName: recipient_name.trim(),
-      pilotName: pilot_name || order.pilot_assigned || 'IndoFleet Pilot',
+      pilotName: user.name || order.pilot_assigned || 'Delivery person',
       deliveryLat: final_latitude ? Number(final_latitude) : undefined,
       deliveryLng: final_longitude ? Number(final_longitude) : undefined,
       deliveryAddress: order.drop_address || order.destination_address || 'Customer Location',
@@ -6217,7 +6491,7 @@ router.post('/pilot/complete-delivery', async (req, res) => {
 
     res.json({
       success: true,
-      message: `🎉 Order #${order_id} DELIVERED successfully! Handover proof archived.`,
+      message: `Order #${order.id} delivered successfully. Handover proof archived.`,
       order: updated
     });
   } catch (err: any) {
@@ -6227,9 +6501,15 @@ router.post('/pilot/complete-delivery', async (req, res) => {
 
 router.get('/pilot/profile', async (req, res) => {
   try {
-    const pilotId = req.query.pilotId as string;
-    if (!pilotId) {
-      res.status(400).json({ success: false, error: 'Pilot ID is required' });
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser) {
+      res.status(401).json({ success: false, error: 'Authentication required. Please log in.' });
+      return;
+    }
+    const pilotId = (req.query.pilotId as string) || authUser.id;
+    const isOps = ['admin', 'dispatcher', 'fleet_manager'].includes(authUser.role);
+    if (authUser.id !== pilotId && !isOps) {
+      res.status(403).json({ success: false, error: 'Unauthorized to view another pilot profile.' });
       return;
     }
 
@@ -6283,14 +6563,22 @@ router.patch('/pilot/profile', async (req, res) => {
   }
 });
 
-router.post('/pilot/support-ticket', async (req, res) => {
+router.post('/pilot/support-ticket', supportLimiter, async (req, res) => {
   try {
-    const { pilot_id, pilot_name, order_id, issue_category, message, priority } = req.body;
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser) {
+      res.status(401).json({ success: false, error: 'Authentication required. Please log in.' });
+      return;
+    }
+    const { pilot_name, order_id, issue_category, message, priority } = req.body || {};
     const ticketId = `PLT-SUPP-${Date.now().toString(36).toUpperCase()}`;
 
     const newTicket = {
       id: ticketId,
-      name: pilot_name || 'Field Pilot',
+      customer_id: authUser.id,
+      name: String(pilot_name || authUser.name || 'Field Pilot').trim(),
+      email: authUser.email || '',
+      phone: authUser.phone || '',
       order_id: order_id || null,
       category: issue_category || 'Flight Operations Help',
       priority: priority || 'high',
@@ -6311,7 +6599,8 @@ router.post('/pilot/support-ticket', async (req, res) => {
   }
 });
 
-let activeAppRelease = {
+const APP_RELEASE_FILE = path.resolve(process.cwd(), 'data/app_release.json');
+const DEFAULT_APP_RELEASE = {
   version: 'v1.2.11',
   build_number: 31,
   package_size: '~55.0 MB',
@@ -6320,6 +6609,17 @@ let activeAppRelease = {
   ios_url: 'https://testflight.apple.com/join/IndoFleetDeliveryApp',
   updated_at: new Date().toISOString()
 };
+let activeAppRelease = (() => {
+  try {
+    if (fs.existsSync(APP_RELEASE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(APP_RELEASE_FILE, 'utf-8'));
+      if (parsed && typeof parsed === 'object' && parsed.version) {
+        return { ...DEFAULT_APP_RELEASE, ...parsed };
+      }
+    }
+  } catch {}
+  return { ...DEFAULT_APP_RELEASE };
+})();
 
 router.get('/download-apk', (req, res) => {
   const possiblePaths = [
@@ -6354,6 +6654,10 @@ router.post('/app-release', async (req, res) => {
     if (android_url !== undefined) activeAppRelease.android_url = android_url.trim();
     if (ios_url !== undefined) activeAppRelease.ios_url = ios_url.trim();
     activeAppRelease.updated_at = new Date().toISOString();
+    try {
+      fs.mkdirSync(path.dirname(APP_RELEASE_FILE), { recursive: true });
+      fs.writeFileSync(APP_RELEASE_FILE, JSON.stringify(activeAppRelease, null, 2), 'utf-8');
+    } catch {}
 
     let notifiedCount = 0;
     if (notify_partners) {
@@ -6573,6 +6877,29 @@ router.post('/inspections', async (req, res) => {
         }
 
         await fileDB.updateOrder(String(delivery_id).trim(), updatePayload);
+
+        const tripId = typeof req.body?.trip_id === 'string' ? req.body.trip_id.trim() : '';
+        if (tripId) {
+          try {
+            const trip = await fileDB.findTripById(tripId);
+            if (trip && trip.order_id === String(delivery_id).trim()) {
+              const canUpdateTrip = ['admin', 'dispatcher', 'fleet_manager'].includes(user.role)
+                || trip.assigned_driver_id === user.id;
+              if (canUpdateTrip) {
+                const isHubStage = stage === 'hub_pickup' || stage === 'hub' || inspection_type === 'pre-flight';
+                const field = isHubStage ? 'hub_inspected_drone_ids' : 'inspected_drone_ids';
+                const existingList = Array.isArray(trip[field]) ? trip[field] : [];
+                await fileDB.updateTrip(trip.id, {
+                  [field]: Array.from(new Set([...existingList, cleanDrone]))
+                });
+              }
+            }
+          } catch (tripLinkErr: any) {
+            if (!isMissingTripsTableError(tripLinkErr)) {
+              console.warn('[InspectionLink] Trip link notice:', tripLinkErr?.message);
+            }
+          }
+        }
       } catch (linkErr: any) {
         console.warn('[InspectionLink] Non-blocking order link notice:', linkErr?.message);
       }
@@ -6658,7 +6985,12 @@ router.get('/public/drone/:drone_id', async (req, res) => {
     const matchedOrder = orders
       .filter(o => {
         const oDrone = String(o.assigned_drone_id || o.drone_id || '').toLowerCase();
-        return oDrone && (oDrone === targetId || oDrone === targetSn || oDrone === targetRaw);
+        if (oDrone && (oDrone === targetId || oDrone === targetSn || oDrone === targetRaw)) return true;
+        const multiList = [
+          ...(Array.isArray(o.reserved_inventory_ids) ? o.reserved_inventory_ids : []),
+          ...(Array.isArray(o.assigned_drone_ids) ? o.assigned_drone_ids : []),
+        ].map((d: any) => String(d || '').toLowerCase());
+        return multiList.includes(targetId) || (targetSn && multiList.includes(targetSn)) || multiList.includes(targetRaw);
       })
       .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())[0] || null;
 
@@ -6712,7 +7044,7 @@ router.get('/public/drone/:drone_id', async (req, res) => {
   }
 });
 
-router.get('/geocode', async (req, res) => {
+router.get('/geocode', geoLimiter, async (req, res) => {
   try {
     const address = String(req.query.address || '').trim();
     if (!address) {
@@ -6730,7 +7062,7 @@ router.get('/geocode', async (req, res) => {
   }
 });
 
-router.get('/routing/road-route', async (req, res) => {
+router.get('/routing/road-route', geoLimiter, async (req, res) => {
   try {
     const fromStr = String(req.query.from || '').trim();
     const toStr = String(req.query.to || '').trim();
@@ -6798,6 +7130,732 @@ router.get('/public/track/:delivery_id', async (req, res) => {
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Failed to fetch public delivery info' });
+  }
+});
+
+function stripTripSecrets(trip: any) {
+  if (!trip || typeof trip !== 'object') return trip;
+  const clone = { ...trip };
+  const data = typeof clone.trip_data === 'object' && clone.trip_data !== null ? { ...clone.trip_data } : {};
+  for (const field of [
+    'customer_delivery_otp',
+    'customer_delivery_otp_expires_at',
+    'customer_delivery_otp_requested_at',
+    'driver_delivery_otp',
+    'driver_delivery_otp_expires_at',
+    'driver_delivery_otp_requested_at'
+  ]) {
+    delete data[field];
+    delete clone[field];
+  }
+  clone.trip_data = data;
+  return clone;
+}
+
+function handleTripRouteError(res: any, err: any, fallbackMessage: string) {
+  if (isMissingTripsTableError(err)) {
+    res.status(503).json({
+      success: false,
+      error: 'Multi-driver delivery trips table is not configured yet. Run IndoWings-Backend/supabase/migrate_delivery_trips.sql in Supabase SQL Editor.'
+    });
+    return;
+  }
+  res.status(500).json({ success: false, error: err?.message || fallbackMessage });
+}
+
+function isAssignedOrderTeamLead(order: any, user: any): boolean {
+  if (!user || !order) return false;
+  if (!['pilot', 'delivery'].includes(user.role) || !user.is_team_lead) return false;
+  const assignedId = String(order.assigned_pilot_id || '').trim();
+  if (assignedId) return assignedId === String(user.id);
+  const assignedEmail = String(order.pilot_email || '').trim().toLowerCase();
+  const userEmail = String(user.email || '').trim().toLowerCase();
+  return Boolean(assignedEmail && userEmail && assignedEmail === userEmail);
+}
+
+router.get('/delivery/team-leads', async (req, res) => {
+  const operator = await requireDeliveryOperator(req, res);
+  if (!operator) return;
+  const users = await fileDB.getUsers();
+  const teamLeads = users
+    .filter((u: any) => ['pilot', 'delivery'].includes(u.role) && u.is_team_lead && u.status === 'active')
+    .map((u: any) => ({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      phone: u.phone || '',
+      role: u.role,
+      station: u.station || '',
+      vehicle_id: u.vehicle_id || ''
+    }));
+  res.json({ success: true, team_leads: teamLeads });
+});
+
+router.get('/pilot/team-members', async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ success: false, error: 'Authentication required.' });
+    return;
+  }
+  if (!['pilot', 'delivery', 'admin', 'dispatcher', 'fleet_manager'].includes(user.role)) {
+    res.status(403).json({ success: false, error: 'Not authorized to view delivery team members.' });
+    return;
+  }
+  const users = await fileDB.getUsers();
+  const isAdminOrOps = ['admin', 'dispatcher', 'fleet_manager'].includes(user.role);
+  const members = users
+    .filter((u: any) => {
+      if (!['pilot', 'delivery'].includes(u.role) || u.status !== 'active') return false;
+      if (isAdminOrOps) return true;
+      return u.id === user.id || (Boolean(user.is_team_lead) && u.team_lead_id === user.id);
+    })
+    .map((u: any) => ({
+      id: u.id,
+      name: u.name,
+      phone: u.phone || '',
+      vehicle_id: u.vehicle_id || '',
+      is_team_lead: Boolean(u.is_team_lead),
+      is_self: u.id === user.id
+    }))
+    .sort((a: any, b: any) => Number(b.is_self) - Number(a.is_self) || a.name.localeCompare(b.name));
+
+  res.json({
+    success: true,
+    is_team_lead: Boolean(user.is_team_lead) || isAdminOrOps,
+    members
+  });
+});
+
+// Lightweight polling payload for Admin / Dispatcher / Fleet Manager live maps
+router.get('/tracking/live', async (req, res) => {
+  try {
+    const operator = await requireDeliveryOperator(req, res);
+    if (!operator) return;
+
+    const isDriverRole = ['pilot', 'delivery'].includes(operator.role);
+    const [activeOrders, activeTrips] = await Promise.all([
+      fileDB.getActiveOrders(200),
+      fileDB.listActiveTripsLive()
+    ]);
+
+    const orderById = new Map<string, any>();
+    for (const o of activeOrders) orderById.set(String(o.id), o);
+
+    const orderIdsWithTrips = new Set<string>(activeTrips.map((t: any) => String(t.order_id)));
+    const pins: any[] = [];
+
+    for (const trip of activeTrips) {
+      if (isDriverRole && !operator.is_team_lead && trip.assigned_driver_id !== operator.id) continue;
+      const parent = orderById.get(String(trip.order_id));
+      if (isDriverRole && operator.is_team_lead && trip.assigned_driver_id !== operator.id && (!parent || !isAssignedOrderTeamLead(parent, operator))) {
+        continue;
+      }
+      pins.push({
+        pin_key: `trip:${trip.id}`,
+        kind: 'trip',
+        trip_id: trip.id,
+        trip_number: trip.trip_number,
+        order_id: trip.order_id,
+        order_number: parent?.order_number || trip.order_id,
+        driver_id: trip.assigned_driver_id,
+        driver_name: trip.assigned_driver_name || 'Driver',
+        driver_phone: trip.assigned_driver_phone || '',
+        vehicle_id: trip.vehicle_id || '',
+        is_team_lead: Boolean(trip.is_team_lead),
+        serial_range_label: trip.serial_range_label || '',
+        drone_count: trip.drone_count,
+        inspected_count: trip.inspected_count,
+        hub_inspected_count: trip.hub_inspected_count,
+        status: trip.status,
+        latitude: trip.latitude,
+        longitude: trip.longitude,
+        speed_kmh: trip.speed_kmh ?? 0,
+        heading_deg: trip.heading_deg ?? 0,
+        battery_pct: trip.battery_pct ?? null,
+        last_location_updated_at: trip.last_location_updated_at || null,
+        location_is_live: Boolean(trip.location_is_live),
+        pickup_address: parent?.pickup_address || '',
+        drop_address: parent?.drop_address || parent?.destination_address || '',
+        pickup_lat: Number(parent?.pickup_lat) || 28.6037,
+        pickup_lng: Number(parent?.pickup_lng) || 77.3661,
+        drop_lat: Number(parent?.drop_lat ?? parent?.destination_lat ?? parent?.delivery_lat) || null,
+        drop_lng: Number(parent?.drop_lng ?? parent?.destination_lng ?? parent?.delivery_lng) || null,
+        is_off_route: false,
+        route_deviation_meters: 0
+      });
+    }
+
+    for (const o of activeOrders) {
+      if (orderIdsWithTrips.has(String(o.id))) continue;
+      if (isDriverRole && String(o.assigned_pilot_id || '') !== String(operator.id)) continue;
+      const lat = Number(o.current_lat ?? o.pilot_lat ?? o.latitude);
+      const lng = Number(o.current_lng ?? o.pilot_lng ?? o.longitude);
+      const hasCoords = Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0);
+      pins.push({
+        pin_key: `order:${o.id}`,
+        kind: 'order',
+        trip_id: null,
+        trip_number: null,
+        order_id: o.id,
+        order_number: o.order_number || o.id,
+        driver_id: o.assigned_pilot_id || o.pilot_id || '',
+        driver_name: o.pilot_assigned || o.pilot_name || 'Assigned Driver',
+        driver_phone: o.pilot_phone || '',
+        vehicle_id: o.vehicle_id || o.drone_id || '',
+        is_team_lead: false,
+        serial_range_label: '',
+        drone_count: Math.max(Number(o.units_count) || 0, Array.isArray(o.reserved_inventory_ids) ? o.reserved_inventory_ids.length : 0, 1),
+        inspected_count: Array.isArray(o.inspected_drone_ids) ? o.inspected_drone_ids.length : 0,
+        hub_inspected_count: Array.isArray(o.hub_inspected_drone_ids) ? o.hub_inspected_drone_ids.length : 0,
+        status: o.status,
+        latitude: hasCoords ? lat : null,
+        longitude: hasCoords ? lng : null,
+        speed_kmh: Number(o.speed_kmh) || 0,
+        heading_deg: Number(o.heading_deg) || 0,
+        battery_pct: o.battery_pct ?? null,
+        last_location_updated_at: o.last_location_updated_at || null,
+        location_is_live: Boolean(o.location_is_live),
+        pickup_address: o.pickup_address || '',
+        drop_address: o.drop_address || o.destination_address || '',
+        pickup_lat: Number(o.pickup_lat) || 28.6037,
+        pickup_lng: Number(o.pickup_lng) || 77.3661,
+        drop_lat: Number(o.drop_lat ?? o.destination_lat ?? o.delivery_lat) || null,
+        drop_lng: Number(o.drop_lng ?? o.destination_lng ?? o.delivery_lng) || null,
+        is_off_route: Boolean(o.is_off_route),
+        route_deviation_meters: Number(o.route_deviation_meters) || 0
+      });
+    }
+
+    res.json({
+      success: true,
+      server_time: new Date().toISOString(),
+      pins
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load live tracking positions' });
+  }
+});
+
+router.post('/orders/:id/trips/split', async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ success: false, error: 'Authentication required.' });
+      return;
+    }
+
+    const orderId = String(req.params.id || '').trim();
+    const order = await fileDB.findOrderById(orderId, false);
+    if (!order || String(order.id) !== orderId) {
+      res.status(404).json({ success: false, error: 'Order not found.' });
+      return;
+    }
+
+    const isOpsOverride = ['admin', 'dispatcher', 'fleet_manager'].includes(user.role);
+    const isOrderTL = isAssignedOrderTeamLead(order, user);
+    if (!isOpsOverride && !isOrderTL) {
+      res.status(403).json({ success: false, error: 'Only the assigned Team Lead or an operations dispatcher can split this order.' });
+      return;
+    }
+
+    if (['delivered', 'cancelled', 'failed'].includes(String(order.status || '').toLowerCase())) {
+      res.status(409).json({ success: false, error: 'Cannot split a completed or cancelled order.' });
+      return;
+    }
+
+    const existingTrips = await fileDB.listTripsByOrder(orderId);
+    const hasStartedTrip = existingTrips.some((t: any) =>
+      t.status !== 'assigned' || t.inspected_drone_ids.length > 0 || t.hub_inspected_drone_ids.length > 0
+    );
+    if (hasStartedTrip && !isOpsOverride) {
+      res.status(409).json({ success: false, error: 'Trips cannot be modified after inspection or transit has started. Contact a dispatcher to override.' });
+      return;
+    }
+
+    const inputTrips = req.body?.trips;
+    if (!Array.isArray(inputTrips) || inputTrips.length === 0) {
+      res.status(400).json({ success: false, error: 'Provide at least one trip assignment.' });
+      return;
+    }
+
+    const orderDroneSet = new Set<string>(
+      (Array.isArray(order.reserved_inventory_ids) ? order.reserved_inventory_ids : [])
+        .map((id: any) => String(id).trim())
+        .filter(Boolean)
+    );
+    const seenDroneIds = new Set<string>();
+    const allUsers = await fileDB.getUsers();
+    const usersById = new Map<string, any>();
+    for (const u of allUsers) usersById.set(String(u.id), u);
+
+    const now = new Date().toISOString();
+    const rowsToInsert: Record<string, any>[] = [];
+
+    for (let i = 0; i < inputTrips.length; i++) {
+      const item = inputTrips[i] || {};
+      const driverId = String(item.driver_id || '').trim();
+      const driver = usersById.get(driverId);
+      if (!driver || !['pilot', 'delivery'].includes(driver.role) || driver.status !== 'active') {
+        res.status(400).json({ success: false, error: `Trip ${i + 1}: Selected driver is not an active delivery/pilot account.` });
+        return;
+      }
+
+      if (!isOpsOverride && driver.id !== user.id && driver.team_lead_id !== user.id) {
+        res.status(403).json({
+          success: false,
+          error: `Trip ${i + 1}: You can only assign yourself or drivers linked under your Team Lead account.`
+        });
+        return;
+      }
+
+      const rawDroneIds: string[] = Array.isArray(item.drone_ids)
+        ? Array.from(new Set(item.drone_ids.map((d: any) => String(d || '').trim()).filter(Boolean)))
+        : [];
+      if (rawDroneIds.length === 0) {
+        res.status(400).json({ success: false, error: `Trip ${i + 1}: Assign at least one drone ID.` });
+        return;
+      }
+
+      for (const droneId of rawDroneIds) {
+        if (orderDroneSet.size > 0 && !orderDroneSet.has(droneId)) {
+          res.status(400).json({ success: false, error: `Drone ${droneId} does not belong to order #${order.order_number || order.id}.` });
+          return;
+        }
+        if (seenDroneIds.has(droneId)) {
+          res.status(409).json({ success: false, error: `Duplicate drone assignment detected: ${droneId} is assigned to more than one trip.` });
+          return;
+        }
+        seenDroneIds.add(droneId);
+      }
+
+      rowsToInsert.push({
+        id: `${orderId}-T${i + 1}`,
+        order_id: orderId,
+        trip_number: i + 1,
+        assigned_driver_id: driver.id,
+        assigned_driver_name: driver.name || 'Driver',
+        assigned_driver_email: driver.email || '',
+        assigned_driver_phone: driver.phone || '',
+        vehicle_id: String(item.vehicle_id || driver.vehicle_id || '').trim(),
+        is_team_lead: driver.id === String(order.assigned_pilot_id || '') || Boolean(driver.is_team_lead && driver.id === user.id),
+        created_by_id: user.id,
+        drone_ids: rawDroneIds,
+        serial_range_label: String(item.serial_range_label || '').trim(),
+        status: 'assigned',
+        inspected_drone_ids: [],
+        hub_inspected_drone_ids: [],
+        location_is_live: false,
+        trip_data: {},
+        created_at: now,
+        updated_at: now
+      });
+    }
+
+    const savedTrips = await fileDB.replaceOrderTrips(orderId, rowsToInsert);
+    await fileDB.updateOrder(orderId, {
+      is_multi_trip: savedTrips.length > 1,
+      trips_count: savedTrips.length
+    }, order, false);
+
+    res.json({
+      success: true,
+      message: `Order split into ${savedTrips.length} trip(s).`,
+      assigned_drone_count: seenDroneIds.size,
+      unassigned_drone_count: Math.max(0, orderDroneSet.size - seenDroneIds.size),
+      trips: savedTrips.map(stripTripSecrets)
+    });
+  } catch (err: any) {
+    handleTripRouteError(res, err, 'Failed to split order into trips');
+  }
+});
+
+router.get('/orders/:id/trips', async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ success: false, error: 'Authentication required.' });
+      return;
+    }
+    const orderId = String(req.params.id || '').trim();
+    const order = await fileDB.findOrderById(orderId, false);
+    if (!order || String(order.id) !== orderId) {
+      res.status(404).json({ success: false, error: 'Order not found.' });
+      return;
+    }
+
+    const isOps = ['admin', 'dispatcher', 'fleet_manager'].includes(user.role);
+    const isOrderTL = isAssignedOrderTeamLead(order, user);
+    const isCustomerOwner = user.role === 'customer' && (
+      order.creator_id === user.id ||
+      (user.email && order.customer_email && user.email.toLowerCase() === order.customer_email.toLowerCase())
+    );
+    const trips = await fileDB.listTripsByOrder(orderId);
+    const isTripDriver = trips.some((t: any) => t.assigned_driver_id === user.id);
+
+    if (!isOps && !isOrderTL && !isCustomerOwner && !isTripDriver) {
+      res.status(403).json({ success: false, error: 'Not authorized to view trips for this order.' });
+      return;
+    }
+
+    const visibleTrips = (isOps || isOrderTL || isCustomerOwner)
+      ? trips
+      : trips.filter((t: any) => t.assigned_driver_id === user.id);
+
+    res.json({
+      success: true,
+      order_id: orderId,
+      trips: visibleTrips.map((t: any) => {
+        const safe = stripTripSecrets(t);
+        if (isCustomerOwner) delete safe.assigned_driver_email;
+        return safe;
+      })
+    });
+  } catch (err: any) {
+    handleTripRouteError(res, err, 'Failed to load order trips');
+  }
+});
+
+router.get('/pilot/my-trips', async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ success: false, error: 'Authentication required.' });
+      return;
+    }
+    if (!['pilot', 'delivery'].includes(user.role)) {
+      res.status(403).json({ success: false, error: 'Delivery/pilot account required.' });
+      return;
+    }
+    const trips = await fileDB.listTripsByDriver(user.id);
+    const enriched = await Promise.all(
+      trips.map(async (trip: any) => {
+        const parent = await fileDB.findOrderById(trip.order_id, false).catch(() => null);
+        return {
+          ...stripTripSecrets(trip),
+          order_number: parent?.order_number || trip.order_id,
+          customer_name: parent?.customer_name || '',
+          customer_phone: parent?.customer_phone || '',
+          pickup_address: parent?.pickup_address || '',
+          drop_address: parent?.drop_address || parent?.destination_address || '',
+          drop_lat: parent?.drop_lat ?? parent?.destination_lat ?? null,
+          drop_lng: parent?.drop_lng ?? parent?.destination_lng ?? null
+        };
+      })
+    );
+    res.json({ success: true, trips: enriched });
+  } catch (err: any) {
+    handleTripRouteError(res, err, 'Failed to load assigned trips');
+  }
+});
+
+router.post('/trips/:tripId/start', async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ success: false, error: 'Authentication required.' });
+      return;
+    }
+    const trip = await fileDB.findTripById(String(req.params.tripId || '').trim());
+    if (!trip) {
+      res.status(404).json({ success: false, error: 'Trip not found.' });
+      return;
+    }
+    if (trip.assigned_driver_id !== user.id) {
+      res.status(403).json({ success: false, error: 'Only the assigned driver can start this trip.' });
+      return;
+    }
+    if (!['assigned', 'in-transit', 'delayed'].includes(trip.status)) {
+      res.status(409).json({ success: false, error: 'This trip cannot be started in its current status.' });
+      return;
+    }
+
+    const updated = await fileDB.updateTrip(trip.id, {
+      status: 'in-transit',
+      location_is_live: true
+    });
+    res.json({ success: true, trip: stripTripSecrets(updated) });
+  } catch (err: any) {
+    handleTripRouteError(res, err, 'Failed to start trip');
+  }
+});
+
+router.post('/trips/:tripId/update-location', async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ success: false, error: 'An active delivery-person session is required.' });
+      return;
+    }
+    if (!['pilot', 'delivery'].includes(user.role)) {
+      res.status(403).json({ success: false, error: 'Only the assigned driver can update trip location.' });
+      return;
+    }
+
+    const { latitude, longitude, altitude, speed, heading, battery_pct, accuracy, timestamp } = req.body || {};
+    const lat = Number(latitude);
+    const lng = Number(longitude);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      res.status(400).json({ success: false, error: 'latitude and longitude must be valid GPS coordinates.' });
+      return;
+    }
+    const capturedAtMs = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN;
+    const receivedAtMs = Date.now();
+    if (!Number.isFinite(capturedAtMs) || capturedAtMs > receivedAtMs + 30_000 || capturedAtMs < receivedAtMs - 120_000) {
+      res.status(400).json({ success: false, error: 'timestamp must be a recent GPS capture time.' });
+      return;
+    }
+
+    const optionalNum = (val: unknown, fallback: number) => {
+      const parsed = Number(val);
+      return Number.isFinite(parsed) ? parsed : fallback;
+    };
+    const result = await fileDB.atomicUpdateTripLocation({
+      tripId: String(req.params.tripId || '').trim(),
+      driverId: user.id,
+      lat,
+      lng,
+      altitudeM: Math.min(30_000, Math.max(0, optionalNum(altitude, 45))),
+      speedKmh: Math.min(300, Math.max(0, optionalNum(speed, 0))),
+      headingDeg: ((optionalNum(heading, 0) % 360) + 360) % 360,
+      accuracyM: Math.min(5_000, Math.max(0, optionalNum(accuracy, 5))),
+      batteryPct: Math.min(100, Math.max(0, optionalNum(battery_pct, 95))),
+      capturedAt: new Date(capturedAtMs).toISOString()
+    });
+
+    if (result.outcome === 'not_found') {
+      res.status(404).json({ success: false, error: 'Trip not found.' });
+      return;
+    }
+    if (result.outcome === 'forbidden') {
+      res.status(403).json({ success: false, error: 'This trip is not assigned to your account.' });
+      return;
+    }
+    if (result.outcome === 'inactive') {
+      res.status(409).json({ success: false, error: 'Location updates are not accepted for an inactive trip.' });
+      return;
+    }
+    if (result.outcome === 'stale') {
+      res.status(409).json({ success: false, error: 'A newer GPS fix has already been recorded for this trip.' });
+      return;
+    }
+
+    res.json({
+      success: true,
+      trip_id: req.params.tripId,
+      status: result.trip?.status || 'in-transit',
+      recorded_location: {
+        lat,
+        lng,
+        speed_kmh: result.trip?.speed_kmh ?? 0,
+        heading_deg: result.trip?.heading_deg ?? 0,
+        battery_pct: result.trip?.battery_pct ?? 95,
+        updated_at: result.trip?.last_location_updated_at || new Date().toISOString()
+      }
+    });
+  } catch (err: any) {
+    handleTripRouteError(res, err, 'Failed to update trip location');
+  }
+});
+
+router.post('/trips/:tripId/request-customer-otp', otpLimiter, async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ success: false, error: 'Authentication required.' });
+      return;
+    }
+    const trip = await fileDB.findTripById(String(req.params.tripId || '').trim());
+    if (!trip) {
+      res.status(404).json({ success: false, error: 'Trip not found.' });
+      return;
+    }
+    if (trip.assigned_driver_id !== user.id) {
+      res.status(403).json({ success: false, error: 'Only the assigned driver can request customer handover OTP for this trip.' });
+      return;
+    }
+    if (!['assigned', 'in-transit', 'delayed', 'arrived'].includes(trip.status)) {
+      res.status(409).json({ success: false, error: 'This trip is not active.' });
+      return;
+    }
+    const order = await fileDB.findOrderById(trip.order_id, false);
+    const customerEmail = String(order?.customer_email || order?.recipient_email || '').trim().toLowerCase();
+    if (!customerEmail || !customerEmail.includes('@')) {
+      res.status(409).json({ success: false, error: 'The customer has no registered email address for handover verification.' });
+      return;
+    }
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const requestedAt = Date.now();
+    const expiresAt = requestedAt + DELIVERY_OTP_LIFETIME_MS;
+    const delivered = await sendOtpNotification({
+      email: customerEmail,
+      otp,
+      purpose: 'delivery-handover',
+      orderId: `${order?.order_number || trip.order_id} (Trip ${trip.trip_number})`
+    });
+    if (!delivered) {
+      res.status(502).json({ success: false, error: 'Could not deliver the verification code to the customer email.' });
+      return;
+    }
+    await fileDB.updateTrip(trip.id, {
+      trip_data: {
+        customer_delivery_otp: otp,
+        customer_delivery_otp_requested_at: requestedAt,
+        customer_delivery_otp_expires_at: expiresAt
+      }
+    });
+    res.json({ success: true, message: `Handover PIN sent to customer email for Trip #${trip.trip_number}.` });
+  } catch (err: any) {
+    handleTripRouteError(res, err, 'Failed to send customer trip OTP');
+  }
+});
+
+router.post('/trips/:tripId/request-driver-otp', otpLimiter, async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ success: false, error: 'Authentication required.' });
+      return;
+    }
+    const trip = await fileDB.findTripById(String(req.params.tripId || '').trim());
+    if (!trip) {
+      res.status(404).json({ success: false, error: 'Trip not found.' });
+      return;
+    }
+    if (trip.assigned_driver_id !== user.id) {
+      res.status(403).json({ success: false, error: 'Only the assigned driver can request self verification OTP for this trip.' });
+      return;
+    }
+    if (!['assigned', 'in-transit', 'delayed', 'arrived'].includes(trip.status)) {
+      res.status(409).json({ success: false, error: 'This trip is not active.' });
+      return;
+    }
+    const driverEmail = String(user.email || '').trim().toLowerCase();
+    if (!driverEmail || !driverEmail.includes('@')) {
+      res.status(409).json({ success: false, error: 'Your account has no registered email address for verification.' });
+      return;
+    }
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const requestedAt = Date.now();
+    const expiresAt = requestedAt + DELIVERY_OTP_LIFETIME_MS;
+    const delivered = await sendOtpNotification({ email: driverEmail, otp });
+    if (!delivered) {
+      res.status(502).json({ success: false, error: 'Could not deliver the verification code to your email.' });
+      return;
+    }
+    await fileDB.updateTrip(trip.id, {
+      trip_data: {
+        driver_delivery_otp: otp,
+        driver_delivery_otp_requested_at: requestedAt,
+        driver_delivery_otp_expires_at: expiresAt
+      }
+    });
+    res.json({ success: true, message: 'Verification OTP sent to your registered email.' });
+  } catch (err: any) {
+    handleTripRouteError(res, err, 'Failed to send driver trip OTP');
+  }
+});
+
+router.post('/trips/:tripId/complete-delivery', otpLimiter, async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ success: false, error: 'Authentication required.' });
+      return;
+    }
+    const trip = await fileDB.findTripById(String(req.params.tripId || '').trim());
+    if (!trip) {
+      res.status(404).json({ success: false, error: 'Trip not found.' });
+      return;
+    }
+    if (trip.assigned_driver_id !== user.id) {
+      res.status(403).json({ success: false, error: 'Only the assigned driver can complete this trip.' });
+      return;
+    }
+    if (!['assigned', 'in-transit', 'delayed', 'arrived'].includes(trip.status)) {
+      res.status(409).json({ success: false, error: 'This trip is already completed or cancelled.' });
+      return;
+    }
+
+    const { customer_otp, driver_otp, recipient_name, delivery_notes, pod_photo, digital_signature } = req.body || {};
+    if (typeof recipient_name !== 'string' || !recipient_name.trim()) {
+      res.status(400).json({ success: false, error: 'Recipient name is required.' });
+      return;
+    }
+
+    const data = trip.trip_data || {};
+    const nowMs = Date.now();
+    const custReq = Number(data.customer_delivery_otp_requested_at);
+    const custExp = Number(data.customer_delivery_otp_expires_at);
+    if (!data.customer_delivery_otp || !Number.isFinite(custReq) || !Number.isFinite(custExp) || nowMs > custExp || custExp - custReq > DELIVERY_OTP_LIFETIME_MS) {
+      res.status(409).json({ success: false, error: 'Request a valid customer verification OTP before completing this trip.' });
+      return;
+    }
+    if (!otpMatches(data.customer_delivery_otp, customer_otp)) {
+      res.status(400).json({ success: false, error: 'Invalid customer verification OTP.' });
+      return;
+    }
+
+    const drvReq = Number(data.driver_delivery_otp_requested_at);
+    const drvExp = Number(data.driver_delivery_otp_expires_at);
+    if (!data.driver_delivery_otp || !Number.isFinite(drvReq) || !Number.isFinite(drvExp) || nowMs > drvExp || drvExp - drvReq > DELIVERY_OTP_LIFETIME_MS) {
+      res.status(409).json({ success: false, error: 'Request a valid driver self verification OTP before completing this trip.' });
+      return;
+    }
+    if (!otpMatches(data.driver_delivery_otp, driver_otp)) {
+      res.status(400).json({ success: false, error: 'Invalid driver self verification OTP.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const updatedTrip = await fileDB.updateTrip(trip.id, {
+      status: 'delivered',
+      delivered_at: now,
+      location_is_live: false,
+      trip_data: {
+        customer_delivery_otp: null,
+        customer_delivery_otp_requested_at: null,
+        customer_delivery_otp_expires_at: null,
+        driver_delivery_otp: null,
+        driver_delivery_otp_requested_at: null,
+        driver_delivery_otp_expires_at: null,
+        recipient_name: recipient_name.trim(),
+        delivery_notes: typeof delivery_notes === 'string' ? delivery_notes.trim() : '',
+        pod_photo: pod_photo || null,
+        digital_signature: digital_signature || null,
+        completed_by_id: user.id,
+        completed_by_name: user.name || '',
+        completed_at: now
+      }
+    });
+
+    // Auto-complete parent order when all non-cancelled trips are delivered
+    const allOrderTrips = await fileDB.listTripsByOrder(trip.order_id);
+    const activeOrderTrips = allOrderTrips.filter((t: any) => t.status !== 'cancelled');
+    const allDelivered = activeOrderTrips.length > 0 && activeOrderTrips.every((t: any) => t.status === 'delivered');
+    if (allDelivered) {
+      const parent = await fileDB.findOrderById(trip.order_id, false);
+      if (parent && parent.status !== 'delivered') {
+        await fileDB.updateOrder(trip.order_id, {
+          status: 'delivered',
+          delivered_at: now,
+          location_is_live: false,
+          recipient_name: recipient_name.trim()
+        }, parent);
+      }
+    }
+
+    res.json({
+      success: true,
+      parent_order_delivered: allDelivered,
+      message: allDelivered
+        ? `Trip #${trip.trip_number} delivered. All trips completed — order marked delivered!`
+        : `Trip #${trip.trip_number} delivered (${activeOrderTrips.filter((t: any) => t.status === 'delivered').length}/${activeOrderTrips.length} trips completed).`,
+      trip: stripTripSecrets(updatedTrip)
+    });
+  } catch (err: any) {
+    handleTripRouteError(res, err, 'Failed to complete trip delivery');
   }
 });
 

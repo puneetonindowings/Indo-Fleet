@@ -60,15 +60,17 @@ export const CustomerDeliveryPodModal: React.FC<CustomerDeliveryPodModalProps> =
   onDelivered,
   onOpenFullScreenInspection,
 }) => {
+  const postDeliveryInspection = order?.post_delivery_inspection || order?.delivery_data?.post_delivery_inspection;
+  const deliveryPersonInspection = order?.delivery_person_inspection || order?.delivery_data?.delivery_person_inspection;
   const existingInspection = Boolean(
     order?.inspection_id ||
     (Array.isArray(order?.inspected_drone_ids) && order.inspected_drone_ids.length > 0) ||
-    order?.delivery_data?.post_delivery_inspection ||
-    order?.delivery_data?.delivery_person_inspection
+    postDeliveryInspection ||
+    deliveryPersonInspection
   );
   const [isInspectionVerified, setIsInspectionVerified] = useState<boolean>(existingInspection);
   const [verifiedInspectionId, setVerifiedInspectionId] = useState<string>(
-    order?.inspection_id || order?.delivery_data?.post_delivery_inspection?.inspection_id || ''
+    order?.inspection_id || postDeliveryInspection?.inspection_id || ''
   );
   const [verifyingInspection, setVerifyingInspection] = useState<boolean>(false);
 
@@ -212,15 +214,7 @@ export const CustomerDeliveryPodModal: React.FC<CustomerDeliveryPodModalProps> =
     setRequestingCustOtp(true);
     try {
       const res = await requestCustomerDeliveryOtp(order.id);
-      if (res.customer_otp) {
-        setCustomerOtp(res.customer_otp);
-        Alert.alert(
-          'Customer OTP Dispatched',
-          `${res.message || 'Verification OTP sent to customer.'}\n\nCustomer OTP: ${res.customer_otp} (Auto-filled)`
-        );
-      } else {
-        Alert.alert('Customer OTP Dispatched', res.message || 'Delivery Verification OTP sent to customer phone and email.');
-      }
+      Alert.alert('Customer OTP Dispatched', res.message || 'Delivery verification code sent to the customer’s registered contact.');
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Could not request customer OTP.');
     } finally {
@@ -235,21 +229,8 @@ export const CustomerDeliveryPodModal: React.FC<CustomerDeliveryPodModalProps> =
     }
     setRequestingPilotOtp(true);
     try {
-      const res = await requestPilotDeliveryOtp(
-        order.id,
-        pilotUser?.email,
-        pilotUser?.phone,
-        pilotUser?.name
-      );
-      if (res.pilot_otp) {
-        setPilotOtp(res.pilot_otp);
-        Alert.alert(
-          'Delivery OTP Dispatched',
-          `${res.message || 'OTP sent to your registered account.'}\n\nDelivery OTP: ${res.pilot_otp} (Auto-filled)`
-        );
-      } else {
-        Alert.alert('Delivery OTP Dispatched', res.message || 'Delivery Partner Verification OTP sent to your registered account.');
-      }
+      const res = await requestPilotDeliveryOtp(order.id);
+      Alert.alert('Delivery OTP Dispatched', res.message || 'Delivery verification code sent to your registered contact.');
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Could not request delivery OTP.');
     } finally {
@@ -286,7 +267,6 @@ export const CustomerDeliveryPodModal: React.FC<CustomerDeliveryPodModalProps> =
         final_latitude: currentCoords?.latitude,
         final_longitude: currentCoords?.longitude,
         delivery_notes: deliveryNotes.trim() || 'Verified via Drone Field Check, Customer OTP & Delivery Partner OTP',
-        pilot_name: pilotUser?.name || 'Delivery Partner',
         inspection_id: verifiedInspectionId || undefined,
       });
 
@@ -621,7 +601,7 @@ export const CustomerDeliveryPodModal: React.FC<CustomerDeliveryPodModalProps> =
                       ) : (
                         <>
                           <RefreshCw size={13} color="#059669" />
-                          <Text style={[styles.otpDispatchText, { color: '#059669' }]}>Send OTP to My Phone</Text>
+                          <Text style={[styles.otpDispatchText, { color: '#059669' }]}>Send OTP to My Email</Text>
                         </>
                       )}
                     </TouchableOpacity>

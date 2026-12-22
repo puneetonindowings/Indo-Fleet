@@ -8,8 +8,8 @@ import {
   RefreshControl,
   TouchableOpacity,
 } from 'react-native';
-import { Layers, Package, Clock, ShieldCheck } from 'lucide-react-native';
-import { DeliveryOrder, PilotKpis, ChartData, UserProfile } from '../types';
+import { Layers, Package, Clock, ShieldCheck, Truck, Navigation } from 'lucide-react-native';
+import { DeliveryOrder, DeliveryTrip, PilotKpis, ChartData, UserProfile } from '../types';
 import { KpiOverview } from '../components/KpiOverview';
 import { PerformanceChart } from '../components/PerformanceChart';
 import { OrderCard } from '../components/OrderCard';
@@ -31,6 +31,11 @@ interface DashboardScreenProps {
   onViewRadar: (order: DeliveryOrder) => void;
   onViewHistory?: () => void;
   onInspectDrone?: (order?: DeliveryOrder) => void;
+  myTrips?: DeliveryTrip[];
+  activeTripId?: string | null;
+  onStartTrip?: (trip: DeliveryTrip) => void;
+  onCompleteTrip?: (trip: DeliveryTrip) => void;
+  onInspectTrip?: (trip: DeliveryTrip) => void;
 }
 
 type FilterTab = 'all' | 'assigned' | 'in-flight';
@@ -80,6 +85,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onViewRadar,
   onViewHistory,
   onInspectDrone,
+  myTrips = [],
+  activeTripId = null,
+  onStartTrip,
+  onCompleteTrip,
+  onInspectTrip,
 }) => {
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
 
@@ -185,6 +195,143 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         inTransitCount={counts['in-flight']}
       />
 
+
+      {myTrips.length > 0 && (
+        <View style={{ marginBottom: 14 }}>
+          <View style={[styles.titleLeftGroup, { marginBottom: 8 }]}>
+            <View style={styles.titleIcon}>
+              <Truck size={14} color="#3B0080" />
+            </View>
+            <Text style={styles.sortiesTitle} numberOfLines={1}>
+              My Split Trips ({myTrips.length})
+            </Text>
+          </View>
+          {myTrips.map((trip) => {
+            const isActiveTrip = activeTripId === trip.id;
+            const isDelivered = trip.status === 'delivered';
+            const isCancelled = trip.status === 'cancelled';
+            return (
+              <View
+                key={trip.id}
+                style={{
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 14,
+                  padding: 13,
+                  marginBottom: 10,
+                  borderWidth: 1,
+                  borderColor: isActiveTrip ? '#7C3AED' : '#E2E8F0',
+                }}
+              >
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>
+                    Order #{trip.order_number || trip.order_id} · Trip #{trip.trip_number}
+                  </Text>
+                  <View
+                    style={{
+                      paddingHorizontal: 8,
+                      paddingVertical: 3,
+                      borderRadius: 999,
+                      backgroundColor: isDelivered ? '#DCFCE7' : isActiveTrip ? '#EDE9FE' : '#F1F5F9',
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 10,
+                        fontWeight: '800',
+                        color: isDelivered ? '#166534' : isActiveTrip ? '#5B21B6' : '#334155',
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      {trip.is_team_lead ? 'TL · ' : ''}{trip.status}
+                    </Text>
+                  </View>
+                </View>
+
+                <Text style={{ fontSize: 12, color: '#475569', fontWeight: '600' }}>
+                  {trip.drone_ids.length} unit(s)
+                  {trip.serial_range_label ? ` · ${trip.serial_range_label}` : ''}
+                  {trip.vehicle_id ? ` · ${trip.vehicle_id}` : ''}
+                </Text>
+                {!!trip.drop_address && (
+                  <Text style={{ fontSize: 11, color: '#64748B', marginTop: 3 }} numberOfLines={2}>
+                    Drop: {trip.drop_address}
+                  </Text>
+                )}
+
+                {!isDelivered && !isCancelled && (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                    {onInspectTrip && (
+                      <TouchableOpacity
+                        style={{
+                          paddingVertical: 9,
+                          paddingHorizontal: 11,
+                          borderRadius: 10,
+                          backgroundColor: '#F1F5F9',
+                          borderWidth: 1,
+                          borderColor: '#CBD5E1',
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 4,
+                        }}
+                        onPress={() => onInspectTrip(trip)}
+                        activeOpacity={0.8}
+                      >
+                        <ShieldCheck size={13} color="#334155" />
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#334155' }}>
+                          Inspect ({(trip.inspected_drone_ids || []).length}/{trip.drone_ids.length})
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                    {onStartTrip && (
+                      <TouchableOpacity
+                        style={{
+                          flex: 1,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 5,
+                          paddingVertical: 9,
+                          borderRadius: 10,
+                          backgroundColor: isActiveTrip ? '#EDE9FE' : '#3B0080',
+                        }}
+                        onPress={() => onStartTrip(trip)}
+                        activeOpacity={0.8}
+                      >
+                        <Navigation size={13} color={isActiveTrip ? '#3B0080' : '#FFFFFF'} />
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: isActiveTrip ? '#3B0080' : '#FFFFFF' }}>
+                          {isActiveTrip ? 'Live GPS Active' : 'Start Trip & GPS'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                    {onCompleteTrip && (
+                      <TouchableOpacity
+                        style={{
+                          flex: 1,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 5,
+                          paddingVertical: 9,
+                          borderRadius: 10,
+                          backgroundColor: '#059669',
+                        }}
+                        onPress={() => onCompleteTrip(trip)}
+                        activeOpacity={0.8}
+                      >
+                        <ShieldCheck size={13} color="#FFFFFF" />
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#FFFFFF' }}>
+                          Complete POD
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
+              </View>
+            );
+          })}
+        </View>
+      )}
 
       <View style={styles.sortiesHeader}>
         <View style={styles.sortiesTitleRow}>

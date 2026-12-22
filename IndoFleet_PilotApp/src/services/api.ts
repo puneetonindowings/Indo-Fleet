@@ -149,10 +149,13 @@ export async function geocodeDeliveryAddress(address: string): Promise<{ latitud
     }
   } catch (e) {}
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 4000);
   try {
     const cleaned = address.replace(/(?:\+91[\-\s]?)?[6-9]\d{9}\b/g, '').replace(/^[^,]+,\s*/, '').trim();
     const nRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(cleaned || address)}&limit=1`, {
-      headers: { 'User-Agent': 'IndoFleet-PilotApp/1.0', 'Accept': 'application/json' }
+      headers: { 'User-Agent': 'IndoFleet-PilotApp/1.0', 'Accept': 'application/json' },
+      signal: controller.signal,
     });
     if (nRes.ok) {
       const nData = await nRes.json();
@@ -160,7 +163,10 @@ export async function geocodeDeliveryAddress(address: string): Promise<{ latitud
         return { latitude: parseFloat(nData[0].lat), longitude: parseFloat(nData[0].lon) };
       }
     }
-  } catch (e) {}
+  } catch (e) {
+  } finally {
+    clearTimeout(timeoutId);
+  }
   return null;
 }
 
@@ -307,17 +313,17 @@ export async function verifyHandoverAndStartFlight(payload: {
 
 export async function updatePilotLocation(payload: PilotTelemetryPayload): Promise<any> {
   const baseUrl = await getServerUrl();
+  const headers = await getHeaders();
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 6000);
 
   try {
     const res = await fetch(`${baseUrl}/api/delivery/pilot/update-location`, {
       method: 'POST',
-      headers: await getHeaders(),
+      headers,
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
-    clearTimeout(timeoutId);
 
     const data = await res.json();
     if (!res.ok || !data.success) {
@@ -327,6 +333,8 @@ export async function updatePilotLocation(payload: PilotTelemetryPayload): Promi
   } catch (err) {
     console.warn('updatePilotLocation error:', err);
     throw err;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -334,8 +342,8 @@ export async function triggerSosEmergency(payload: {
   pilot_name: string;
   pilot_phone?: string;
   vehicle_id?: string;
-  latitude: number;
-  longitude: number;
+  latitude?: number;
+  longitude?: number;
   battery_pct?: number;
   audio_base64?: string;
   notes?: string;
@@ -354,7 +362,7 @@ export async function triggerSosEmergency(payload: {
   return data;
 }
 
-export async function requestCustomerDeliveryOtp(orderId: string): Promise<{ success: boolean; customer_otp?: string; message: string }> {
+export async function requestCustomerDeliveryOtp(orderId: string): Promise<{ success: boolean; message: string }> {
   const baseUrl = await getServerUrl();
   const res = await fetch(`${baseUrl}/api/delivery/pilot/request-customer-otp`, {
     method: 'POST',
@@ -369,22 +377,12 @@ export async function requestCustomerDeliveryOtp(orderId: string): Promise<{ suc
   return data;
 }
 
-export async function requestPilotDeliveryOtp(
-  orderId: string,
-  pilotEmail?: string,
-  pilotPhone?: string,
-  pilotName?: string
-): Promise<{ success: boolean; pilot_otp?: string; message: string }> {
+export async function requestPilotDeliveryOtp(orderId: string): Promise<{ success: boolean; message: string }> {
   const baseUrl = await getServerUrl();
   const res = await fetch(`${baseUrl}/api/delivery/pilot/request-pilot-delivery-otp`, {
     method: 'POST',
     headers: await getHeaders(),
-    body: JSON.stringify({
-      order_id: orderId,
-      pilot_email: pilotEmail,
-      pilot_phone: pilotPhone,
-      pilot_name: pilotName,
-    }),
+    body: JSON.stringify({ order_id: orderId }),
   });
 
   const data = await res.json();
@@ -404,7 +402,6 @@ export async function completeDeliveryHandover(payload: {
   final_latitude?: number;
   final_longitude?: number;
   delivery_notes?: string;
-  pilot_name?: string;
   inspection_id?: string;
 }): Promise<any> {
   const baseUrl = await getServerUrl();
@@ -482,6 +479,7 @@ export async function submitSupportTicket(payload: {
 export async function submitPostDeliveryInspection(payload: {
   drone_id: string;
   delivery_id?: string;
+  trip_id?: string;
   stage?: string;
   inspection_type?: string;
   cargo_bay_condition?: string;
@@ -559,4 +557,145 @@ export async function verifyDroneForOrder(orderId: string, droneId: string): Pro
       order_id: orderId,
     };
   }
+}
+
+export async function getTeamMembers(): Promise<{ success: boolean; is_team_lead: boolean; members: import('../types').TeamMember[] }> {
+  const baseUrl = await getServerUrl();
+  const res = await fetch(`${baseUrl}/api/delivery/pilot/team-members`, {
+    method: 'GET',
+    headers: await getHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || 'Failed to load linked team members');
+  }
+  return data;
+}
+
+export async function getOrderTrips(orderId: string): Promise<{ success: boolean; trips: import('../types').DeliveryTrip[] }> {
+  const baseUrl = await getServerUrl();
+  const res = await fetch(`${baseUrl}/api/delivery/orders/${encodeURIComponent(orderId)}/trips`, {
+    method: 'GET',
+    headers: await getHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || 'Failed to load order trips');
+  }
+  return data;
+}
+
+export async function splitOrderTrips(
+  orderId: string,
+  trips: { driver_id: string; vehicle_id?: string; drone_ids: string[]; serial_range_label?: string }[]
+): Promise<{ success: boolean; message: string; trips: import('../types').DeliveryTrip[]; assigned_drone_count: number; unassigned_drone_count: number }> {
+  const baseUrl = await getServerUrl();
+  const res = await fetch(`${baseUrl}/api/delivery/orders/${encodeURIComponent(orderId)}/trips/split`, {
+    method: 'POST',
+    headers: await getHeaders(),
+    body: JSON.stringify({ trips }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || 'Failed to split order trips');
+  }
+  return data;
+}
+
+export async function getMyTrips(): Promise<{ success: boolean; trips: import('../types').DeliveryTrip[] }> {
+  const baseUrl = await getServerUrl();
+  const res = await fetch(`${baseUrl}/api/delivery/pilot/my-trips`, {
+    method: 'GET',
+    headers: await getHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || 'Failed to load assigned trips');
+  }
+  return data;
+}
+
+export async function startTrip(tripId: string): Promise<{ success: boolean; trip: import('../types').DeliveryTrip }> {
+  const baseUrl = await getServerUrl();
+  const res = await fetch(`${baseUrl}/api/delivery/trips/${encodeURIComponent(tripId)}/start`, {
+    method: 'POST',
+    headers: await getHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || 'Failed to start trip');
+  }
+  return data;
+}
+
+export async function updateTripLocation(tripId: string, payload: PilotTelemetryPayload): Promise<any> {
+  const baseUrl = await getServerUrl();
+  const headers = await getHeaders();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(`${baseUrl}/api/delivery/trips/${encodeURIComponent(tripId)}/update-location`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    return data;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export async function requestTripCustomerOtp(tripId: string): Promise<{ success: boolean; message: string }> {
+  const baseUrl = await getServerUrl();
+  const res = await fetch(`${baseUrl}/api/delivery/trips/${encodeURIComponent(tripId)}/request-customer-otp`, {
+    method: 'POST',
+    headers: await getHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || 'Failed to send customer trip OTP');
+  }
+  return data;
+}
+
+export async function requestTripDriverOtp(tripId: string): Promise<{ success: boolean; message: string }> {
+  const baseUrl = await getServerUrl();
+  const res = await fetch(`${baseUrl}/api/delivery/trips/${encodeURIComponent(tripId)}/request-driver-otp`, {
+    method: 'POST',
+    headers: await getHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || 'Failed to send driver verification OTP');
+  }
+  return data;
+}
+
+export async function completeTripDelivery(
+  tripId: string,
+  payload: {
+    customer_otp: string;
+    driver_otp: string;
+    recipient_name: string;
+    delivery_notes?: string;
+    pod_photo?: string | null;
+    digital_signature?: string | null;
+  }
+): Promise<{ success: boolean; parent_order_delivered: boolean; message: string; trip: import('../types').DeliveryTrip }> {
+  const baseUrl = await getServerUrl();
+  const res = await fetch(`${baseUrl}/api/delivery/trips/${encodeURIComponent(tripId)}/complete-delivery`, {
+    method: 'POST',
+    headers: await getHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || 'Failed to complete trip delivery');
+  }
+  return data;
 }

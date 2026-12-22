@@ -222,44 +222,33 @@ export async function getReceivedSupportAttachment(emailId: string, attachmentId
 
 export async function sendOtpNotification({
   email,
-  phone,
   otp,
   purpose,
   orderId
 }: {
   email?: string;
-  phone?: string;
   otp: string;
   purpose?: string;
   orderId?: string;
 }) {
-  let targetEmail = email;
-  if (!targetEmail && phone) {
-    try {
-      const user = await fileDB.findUserByPhone(phone);
-      if (user?.email) {
-        targetEmail = user.email;
-      }
-    } catch (err: any) {
-      console.warn('[mail] User lookup by phone failed:', err?.message || err);
-    }
+  const targetEmail = email?.trim().toLowerCase() || '';
+  if (!targetEmail || !targetEmail.includes('@')) {
+    console.warn('[mail] OTP email was not sent because no valid email address was provided.');
+    return false;
   }
 
-  console.log(`[OTP DEBUG] Target: ${targetEmail || phone} | Code: ${otp} | Purpose: ${purpose || 'verification'}`);
   let delivered = false;
+  const isHandover = purpose === 'delivery-handover' || purpose === 'customer-delivery';
+  const subject = isHandover
+    ? `IndoFleet Order #${orderId || 'Consignment'} - Your Secure Delivery PIN: ${otp}`
+    : `IndoWings Verification Code: ${otp}`;
 
-  if (targetEmail && targetEmail.includes('@')) {
-    const isHandover = purpose === 'delivery-handover' || purpose === 'customer-delivery';
-    const subject = isHandover
-      ? `IndoFleet Order #${orderId || 'Consignment'} - Your Secure Delivery PIN: ${otp}`
-      : `IndoWings Verification Code: ${otp}`;
+  const text = isHandover
+    ? `Hello,\n\nYour IndoFleet secure delivery handover PIN for order #${orderId || ''} is: ${otp}\n\nPlease share this 6-digit PIN with your IndoFleet delivery partner upon physical arrival to verify and complete delivery handover. This code expires in 15 minutes.\n\nThanks & Regards,\nIndoWings Flight Operations`
+    : `Hello,\n\nYour IndoWings verification code is: ${otp}\n\nThis code is valid for 10 minutes. Please do not share it with anyone.\n\nIf you did not request this login code, please contact ${SUPPORT_EMAIL}.\n\nThanks & Regards,\nIndofleet Team`;
 
-    const text = isHandover
-      ? `Hello,\n\nYour IndoFleet secure delivery handover PIN for order #${orderId || ''} is: ${otp}\n\nPlease share this 6-digit PIN with your IndoFleet delivery partner upon physical arrival to verify and complete delivery handover.\n\nThanks & Regards,\nIndoWings Flight Operations`
-      : `Hello,\n\nYour IndoWings verification code is: ${otp}\n\nThis code is valid for 10 minutes. Please do not share it with anyone.\n\nIf you did not request this login code, please contact ${SUPPORT_EMAIL}.\n\nThanks & Regards,\nIndofleet Team`;
-
-    const html = isHandover
-      ? `
+  const html = isHandover
+    ? `
 <div style="font-family: Arial, Helvetica, sans-serif; font-size: 15px; color: #1e1b4b; line-height: 1.6; max-width: 580px; border: 1px solid #e0e7ff; border-radius: 16px; padding: 24px; background: #ffffff;">
   <div style="margin-bottom: 16px;">
     <span style="background: #4f46e5; color: #ffffff; padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: bold; text-transform: uppercase;">Secure Consignment Handover</span>
@@ -269,10 +258,10 @@ export async function sendOtpNotification({
   <div style="background: #f5f3ff; border: 2px dashed #7c3aed; border-radius: 12px; padding: 18px; text-align: center; margin: 20px 0;">
     <span style="font-family: monospace; font-size: 32px; font-weight: 900; letter-spacing: 6px; color: #5a00b8;">${otp}</span>
   </div>
-  <p style="font-size: 12px; color: #64748b; margin: 16px 0 0;">This PIN ensures zero-defect, certified handover of your 700RPAV hardware consignment.</p>
+  <p style="font-size: 12px; color: #64748b; margin: 16px 0 0;">This PIN expires in 15 minutes and is required to complete the delivery handover.</p>
 </div>
-      `.trim()
-      : `
+    `.trim()
+    : `
 <div style="font-family: Arial, Helvetica, sans-serif; font-size: 15px; color: #222222; line-height: 1.6; max-width: 560px;">
   <p>Hello,</p>
   <p>Your IndoWings verification code is: <strong style="font-size: 20px; font-family: monospace; letter-spacing: 2px; color: #000000;">${otp}</strong></p>
@@ -285,21 +274,13 @@ export async function sendOtpNotification({
     <strong>Indofleet Team</strong>
   </p>
 </div>
-      `.trim();
+    `.trim();
 
-    delivered = await sendEmail({ to: targetEmail, subject, text, html });
-    if (delivered) {
-      console.log(`[mail] Verification code delivered via Nodemailer to ${targetEmail}`);
-    } else {
-      console.error(`[mail] Failed to deliver verification code to ${targetEmail}: ${lastMailError}`);
-    }
-  }
-
-  if (phone) {
-    const cleanPhone = phone.replace(/[^0-9]/g, '').slice(-10);
-    const fullPhone = `+91${cleanPhone}`;
-    console.log(`[Phone Login] Verification OTP linked for ${fullPhone} -> ${targetEmail || 'Email'}: ${otp}`);
-    delivered = true;
+  delivered = await sendEmail({ to: targetEmail, subject, text, html });
+  if (delivered) {
+    console.log(`[mail] Verification code delivered via Nodemailer to ${targetEmail}`);
+  } else {
+    console.error(`[mail] Failed to deliver verification code to ${targetEmail}: ${lastMailError}`);
   }
   return delivered;
 }
@@ -1154,13 +1135,20 @@ export async function sendSosEmergencyAlertEmail({
   pilotName: string;
   pilotPhone?: string;
   vehicleId?: string;
-  latitude: number;
-  longitude: number;
-  batteryPct?: number;
+  latitude?: number | null;
+  longitude?: number | null;
+  batteryPct?: number | null;
   timestamp: string;
   audioNote?: string;
 }) {
-  const mapsUrl = `https://www.google.com/maps?q=${latitude},${longitude}`;
+  const hasCoords =
+    latitude != null &&
+    longitude != null &&
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    (latitude !== 0 || longitude !== 0);
+  const mapsUrl = hasCoords ? `https://www.google.com/maps?q=${latitude},${longitude}` : '';
+  const coordsText = hasCoords ? `${latitude!.toFixed(6)}, ${longitude!.toFixed(6)}` : 'GPS fix unavailable — call pilot immediately';
   const subject = `[URGENT SOS] Pilot ${pilotName} Triggered Emergency Beacon`;
   const text = `
 URGENT SOS EMERGENCY BEACON TRIGGERED
@@ -1169,11 +1157,10 @@ Pilot: ${pilotName}
 Phone: ${pilotPhone || 'N/A'}
 Vehicle ID: ${vehicleId || 'N/A'}
 Timestamp: ${timestamp}
-Device Charge: ${batteryPct ?? 'N/A'}%
+Device Charge: ${batteryPct != null ? `${batteryPct}%` : 'N/A'}
 
-GPS Coordinates: ${latitude}, ${longitude}
-Map Link: ${mapsUrl}
-
+GPS Coordinates: ${coordsText}
+${hasCoords ? `Map Link: ${mapsUrl}\n` : ''}
 ${audioNote ? `Notes: ${audioNote}\n` : ''}
 
 IndoFleet Automated Emergency Alert System
@@ -1202,20 +1189,22 @@ IndoFleet Automated Emergency Alert System
         </tr>
         <tr>
           <td style="padding: 6px 0; color: #64748b;">Power Level:</td>
-          <td style="padding: 6px 0; color: #0f172a;">${batteryPct ?? 'N/A'}%</td>
+          <td style="padding: 6px 0; color: #0f172a;">${batteryPct != null ? `${batteryPct}%` : 'N/A'}</td>
         </tr>
         <tr>
           <td style="padding: 6px 0; color: #64748b;">Coordinates:</td>
-          <td style="padding: 6px 0; color: #0f172a; font-family: monospace;">${latitude.toFixed(6)}, ${longitude.toFixed(6)}</td>
+          <td style="padding: 6px 0; color: #0f172a; font-family: monospace;">${coordsText}</td>
         </tr>
       </table>
     </div>
 
+    ${hasCoords ? `
     <div style="text-align: center; margin: 20px 0;">
       <a href="${mapsUrl}" style="background-color: #dc2626; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: 600; font-size: 13px; display: inline-block;">
         Open Location on Google Maps &rarr;
       </a>
     </div>
+    ` : ''}
   `;
 
   const html = renderCleanEmail({

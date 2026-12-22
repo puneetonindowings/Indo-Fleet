@@ -16,6 +16,7 @@ import { DeliveryTrackingModule } from './DeliveryTrackingModule';
 import { ProfilePage } from './ProfilePage';
 import { CustomerOrderLiveMap } from '../components/CustomerOrderLiveMap';
 import { SosAlertBanner } from '../components/SosAlertBanner';
+import { SosAlertsConsole } from '../components/SosAlertsConsole';
 import { DroneQRCodeModal } from '../components/DroneQRCodeModal';
 import { BulkQrDownloadModal } from '../components/BulkQrDownloadModal';
 import { downloadDronesAsZip, getDronesForOrder } from '../utils/droneQrGenerator';
@@ -170,7 +171,7 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
   onNavigate,
   onLogout
 }) => {
-  const [activeSidebarTab, setActiveSidebarTab] = useState<'dispatch' | 'qc-scan' | 'tracking' | 'history' | 'inventory' | 'profile'>('dispatch');
+  const [activeSidebarTab, setActiveSidebarTab] = useState<'dispatch' | 'qc-scan' | 'tracking' | 'sos-alerts' | 'history' | 'inventory' | 'profile'>('dispatch');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const [data, setData] = useState<DashboardData>(EMPTY_DASHBOARD);
@@ -553,7 +554,9 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
 
   const fetchSosAlerts = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/api/delivery/admin/sos-alerts`);
+      const res = await fetch(`${API_BASE_URL}/api/delivery/admin/sos-alerts`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
       if (res.ok) {
         const d = await res.json();
         if (Array.isArray(d.alerts)) {
@@ -817,7 +820,7 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to send OTP');
-      const msg = json.message || 'OTP sent to your registered email/phone';
+      const msg = json.message || 'OTP sent to your registered email';
       setAssignModalNotice(msg);
       setNotice(msg);
       setAssignOtpRequired(true);
@@ -911,8 +914,10 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
     setTimeout(() => setCopiedOtpId(null), 2000);
   };
 
+  const activeSosCount = sosAlerts.filter((a) => a.status === 'active').length;
   const dispatchNavItems = [
     { id: 'dispatch', label: 'Live Dispatch Desk', icon: Package, badge: stats.pendingDispatches > 0 ? stats.pendingDispatches : null },
+    { id: 'sos-alerts', label: 'SOS Alerts', icon: ShieldAlert, badge: activeSosCount > 0 ? `${activeSosCount} ACTIVE` : sosAlerts.length > 0 ? sosAlerts.length : null },
     { id: 'qc-scan', label: 'Scan & Inspect Drone', icon: ScanLine, badge: 'QC' },
     { id: 'tracking', label: 'Delivery Tracking', icon: Navigation, badge: stats.inTransit > 0 ? stats.inTransit : null },
     { id: 'history', label: 'Dispatch History', icon: Clock3, badge: stats.delivered > 0 ? stats.delivered : null },
@@ -2299,7 +2304,14 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
                               {partner.name[0]}
                             </div>
                             <div>
-                              <p className="font-bold text-slate-900">{partner.name}</p>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="font-bold text-slate-900">{partner.name}</p>
+                                {(partner as any).is_team_lead && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#5a00b8] text-white text-[9px] font-black uppercase">
+                                    TL
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-[11px] text-slate-500">{partner.phone || partner.email}</p>
                             </div>
                           </div>
@@ -2528,7 +2540,7 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
 
             <div className="p-6 space-y-4 overflow-y-auto flex-1">
 
-              <div className="grid grid-cols-4 gap-2 text-center text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
                 <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                   <p className="text-[10px] text-slate-500 font-bold uppercase">Speed</p>
                   <p className="text-lg font-black text-indigo-600 mt-0.5">{selectedOrder.speed_kmh || 0} <span className="text-[10px] font-normal text-slate-400">km/h</span></p>
@@ -3296,7 +3308,7 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
                     </button>
                   </div>
                   <p className="text-[11px] text-amber-900 leading-snug">
-                    To freeze mission transit, verify your identity with the 6-digit security code sent to your registered email/phone.
+                    To freeze mission transit, verify your identity with the 6-digit security code sent to your registered email.
                   </p>
                   {manageOtpSent && (
                     <div className="space-y-1 pt-1.5 border-t border-amber-200">
@@ -3433,6 +3445,14 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
           {activeSidebarTab === 'tracking' && (
             <DeliveryTrackingModule currentUser={currentUser} onNavigate={onNavigate} />
           )}
+          {activeSidebarTab === 'sos-alerts' && (
+            <SosAlertsConsole
+              alerts={sosAlerts}
+              onResolve={handleResolveSos}
+              resolvingId={resolvingSosId}
+              onRefresh={fetchSosAlerts}
+            />
+          )}
           {activeSidebarTab === 'history' && renderDispatchHistory()}
           {activeSidebarTab === 'inventory' && renderFleetInventory()}
         </div>
@@ -3450,6 +3470,7 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
           alerts={sosAlerts}
           onResolve={handleResolveSos}
           resolvingId={resolvingSosId}
+          onViewDetails={() => setActiveSidebarTab('sos-alerts')}
         />
       </div>
 
@@ -3680,6 +3701,14 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
             )}
             {activeSidebarTab === 'tracking' && (
               <DeliveryTrackingModule currentUser={currentUser} onNavigate={onNavigate} />
+            )}
+            {activeSidebarTab === 'sos-alerts' && (
+              <SosAlertsConsole
+                alerts={sosAlerts}
+                onResolve={handleResolveSos}
+                resolvingId={resolvingSosId}
+                onRefresh={fetchSosAlerts}
+              />
             )}
             {activeSidebarTab === 'history' && renderDispatchHistory()}
             {activeSidebarTab === 'inventory' && renderFleetInventory()}

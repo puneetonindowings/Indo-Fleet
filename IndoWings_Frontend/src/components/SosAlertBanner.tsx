@@ -54,7 +54,7 @@ export const SosAlertBanner: React.FC<SosAlertBannerProps> = ({
                 Vehicle: <strong className="text-white">{latest.vehicle_id || 'UAV-SYS'}</strong>
               </span>
               <span className="text-red-100 whitespace-nowrap">
-                Battery: <strong className="text-white">{latest.battery_pct}%</strong>
+                Battery: <strong className="text-white">{latest.battery_pct != null ? `${latest.battery_pct}%` : 'N/A'}</strong>
               </span>
               <span className="text-red-200 opacity-90 text-[11px] whitespace-nowrap">
                 {new Date(latest.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
@@ -70,7 +70,11 @@ export const SosAlertBanner: React.FC<SosAlertBannerProps> = ({
 
 
         <div className="flex items-center gap-2 w-full xl:w-auto flex-wrap justify-start xl:justify-end shrink-0">
-          {latest.latitude && latest.longitude && (
+          {latest.latitude != null &&
+            latest.longitude != null &&
+            Number.isFinite(Number(latest.latitude)) &&
+            Number.isFinite(Number(latest.longitude)) &&
+            (Number(latest.latitude) !== 0 || Number(latest.longitude) !== 0) && (
             <a
               href={`https://www.google.com/maps?q=${latest.latitude},${latest.longitude}`}
               target="_blank"
@@ -78,7 +82,7 @@ export const SosAlertBanner: React.FC<SosAlertBannerProps> = ({
               className="px-3 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1.5 border border-white/30 transition-all cursor-pointer whitespace-nowrap"
             >
               <MapPin className="w-3.5 h-3.5 text-white" />
-              <span>GPS ({Number(latest.latitude).toFixed(3)}, {Number(latest.longitude).toFixed(3)})</span>
+              <span>GPS ({Number(latest.latitude).toFixed(4)}, {Number(latest.longitude).toFixed(4)})</span>
             </a>
           )}
 

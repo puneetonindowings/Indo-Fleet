@@ -2,66 +2,76 @@ import React, { useEffect, useRef, useState, useMemo } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Navigation, ZoomIn, ZoomOut, Layers, Truck, MapPin, Building2, Clock, Route as RouteIcon, Eye, EyeOff, ChevronUp, ChevronDown, AlertTriangle } from 'lucide-react';
+import { Navigation, ZoomIn, ZoomOut, Layers, Truck, MapPin, Building2, Clock, Route as RouteIcon, Eye, EyeOff, ChevronUp, ChevronDown, AlertTriangle, ExternalLink, Copy, Check } from 'lucide-react';
 import { API_BASE_URL } from '../config/api';
 
 if (typeof (maplibregl as any).setWorkerUrl === 'function') {
   (maplibregl as any).setWorkerUrl('/maplibre-gl-worker.mjs');
 }
 
+export interface LiveMapDriverPin {
+  pin_key: string;
+  order_id: string;
+  order_number?: string;
+  trip_id?: string | null;
+  trip_number?: number | null;
+  driver_id?: string;
+  driver_name?: string;
+  driver_phone?: string;
+  vehicle_id?: string;
+  is_team_lead?: boolean;
+  serial_range_label?: string;
+  drone_count?: number;
+  inspected_count?: number;
+  hub_inspected_count?: number;
+  status?: string;
+  latitude: number | null;
+  longitude: number | null;
+  speed_kmh?: number;
+  heading_deg?: number;
+  battery_pct?: number | null;
+  last_location_updated_at?: string | null;
+  location_is_live?: boolean;
+  is_off_route?: boolean;
+}
+
+function escapePopupHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 interface CustomerOrderLiveMapProps {
   order: any;
   className?: string;
+  driverPins?: LiveMapDriverPin[];
+  selectedPinKey?: string;
+  onSelectPin?: (pinKey: string) => void;
 }
 
-const GOOGLE_ROADMAP_STYLE = {
-  version: 8 as const,
-  sources: {
-    'google-roadmap': {
-      type: 'raster' as const,
-      tiles: [
-        'https://mt0.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-        'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-        'https://mt2.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-        'https://mt3.google.com/vt/lyrs=m&x={x}&y={y}&z={z}'
-      ],
-      tileSize: 256,
-      attribution: '&copy; Google Maps'
-    }
-  },
-  layers: [
-    {
-      id: 'google-roadmap-layer',
-      type: 'raster' as const,
-      source: 'google-roadmap',
-      minzoom: 0,
-      maxzoom: 22
-    }
-  ]
-};
+const OPENFREEMAP_LIBERTY_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+const OPENFREEMAP_POSITRON_STYLE = 'https://tiles.openfreemap.org/styles/positron';
 
-const GOOGLE_SATELLITE_STYLE = {
+const OSM_FALLBACK_STYLE = {
   version: 8 as const,
   sources: {
-    'google-satellite': {
+    'osm-tiles': {
       type: 'raster' as const,
-      tiles: [
-        'https://mt0.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-        'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-        'https://mt2.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-        'https://mt3.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'
-      ],
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
       tileSize: 256,
-      attribution: '&copy; Google Maps Satellite'
+      attribution: '&copy; OpenStreetMap contributors'
     }
   },
   layers: [
     {
-      id: 'google-satellite-layer',
+      id: 'osm-tiles-layer',
       type: 'raster' as const,
-      source: 'google-satellite',
+      source: 'osm-tiles',
       minzoom: 0,
-      maxzoom: 22
+      maxzoom: 19
     }
   ]
 };
@@ -181,13 +191,23 @@ async function fetchRoadRouteData(
   return null;
 }
 
-export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ order, className = 'h-[460px] sm:h-[540px]' }) => {
+export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
+  order,
+  className = 'h-[460px] sm:h-[540px]',
+  driverPins,
+  selectedPinKey,
+  onSelectPin
+}) => {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<MapLibreMap | null>(null);
   const vehicleMarkerRef = useRef<maplibregl.Marker | null>(null);
   const hubMarkerRef = useRef<maplibregl.Marker | null>(null);
   const dropMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const extraDriverMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const lastFittedTargetRef = useRef<string>('');
   const [mapType, setMapType] = useState<'roadmap' | 'satellite'>('roadmap');
+  const [useOsmFallback, setUseOsmFallback] = useState(false);
+  const [coordsCopied, setCoordsCopied] = useState(false);
   const [isHudExpanded, setIsHudExpanded] = useState(false);
   const [showHud, setShowHud] = useState(true);
   const [roadInfo, setRoadInfo] = useState<{ distanceKm: number | null; durationMins: number | null }>({
@@ -335,6 +355,11 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ orde
   const hasRealLiveGps = useMemo(() => {
     return Boolean(extractVehicleCoords(order));
   }, [order]);
+  const gpsUpdatedAtMs = Date.parse(String(order?.last_location_updated_at || ''));
+  const gpsAgeSeconds = hasRealLiveGps && Number.isFinite(gpsUpdatedAtMs)
+    ? Math.max(0, Math.floor((Date.now() - gpsUpdatedAtMs) / 1000))
+    : null;
+  const hasFreshLiveGps = hasRealLiveGps && gpsAgeSeconds !== null && gpsAgeSeconds <= 15;
 
   const currentVehicleCoords: [number, number] | null = useMemo(() => {
     if (isDelivered && dropCoords) return dropCoords;
@@ -358,6 +383,22 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ orde
     }
     return false;
   }, [order?.is_off_route, order?.route_status, currentVehicleCoords, plannedBaseCoordinates, isActiveInFlight]);
+
+  const vehicleMarkerLabel = isCancelled
+    ? 'Cancelled'
+    : isDelivered
+      ? 'Delivered'
+      : isOnHold
+        ? 'On Hold'
+        : isOffRoute
+          ? hasFreshLiveGps ? 'Diverted' : 'Last fix: diverted'
+          : isPending
+            ? hasFreshLiveGps ? 'At Hub' : hasRealLiveGps ? 'Last known GPS' : 'Awaiting GPS'
+            : hasFreshLiveGps
+              ? 'Live GPS'
+              : hasRealLiveGps
+                ? 'Last known GPS'
+                : 'Awaiting GPS';
 
   const deviationMeters = useMemo(() => {
     if (order?.route_deviation_meters) return Number(order.route_deviation_meters);
@@ -440,15 +481,27 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ orde
   useEffect(() => {
     if (!mapContainer.current || !pickupCoords || !dropCoords || !currentVehicleCoords) return;
 
-    const activeStyle = mapType === 'satellite' ? GOOGLE_SATELLITE_STYLE : GOOGLE_ROADMAP_STYLE;
+    const activeStyle = useOsmFallback
+      ? OSM_FALLBACK_STYLE
+      : mapType === 'satellite' ? OPENFREEMAP_POSITRON_STYLE : OPENFREEMAP_LIBERTY_STYLE;
 
     const map = new maplibregl.Map({
       container: mapContainer.current,
       style: activeStyle,
       center: currentVehicleCoords,
       zoom: 12,
-      attributionControl: false
+      attributionControl: { compact: true }
     });
+
+    let tileErrorCount = 0;
+    if (!useOsmFallback) {
+      map.on('error', () => {
+        tileErrorCount += 1;
+        if (tileErrorCount >= 4) {
+          setUseOsmFallback(true);
+        }
+      });
+    }
 
     mapInstanceRef.current = map;
 
@@ -506,7 +559,7 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ orde
       `;
       hubMarkerRef.current = new maplibregl.Marker({ element: hubEl })
         .setLngLat(pickupCoords)
-        .setPopup(new maplibregl.Popup({ offset: 20 }).setHTML(`<strong>IndoFleet Hub</strong><br/>${order?.pickup_address || 'Sector 62, Noida Operations Plant'}`))
+        .setPopup(new maplibregl.Popup({ offset: 20 }).setHTML(`<strong>IndoFleet Hub</strong><br/>${escapePopupHtml(order?.pickup_address || 'Operations Hub')}`))
         .addTo(map);
 
       const dropEl = document.createElement('div');
@@ -521,26 +574,26 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ orde
       `;
       dropMarkerRef.current = new maplibregl.Marker({ element: dropEl })
         .setLngLat(dropCoords)
-        .setPopup(new maplibregl.Popup({ offset: 20 }).setHTML(`<strong>Customer Drop Point</strong><br/>${order?.destination_address || order?.drop_address || 'Delivery Address'}`))
+        .setPopup(new maplibregl.Popup({ offset: 20 }).setHTML(`<strong>Customer Drop Point</strong><br/>${escapePopupHtml(order?.destination_address || order?.drop_address || 'Delivery Address')}`))
         .addTo(map);
 
       const vehicleEl = document.createElement('div');
       vehicleEl.className = 'relative flex items-center justify-center cursor-pointer transition-transform duration-700 ease-out';
+      vehicleEl.style.display = hasRealLiveGps ? '' : 'none';
       const markerBg = isCancelled ? '#e11d48' : isDelivered ? '#10b981' : isOnHold ? '#f59e0b' : isOffRoute ? '#ea580c' : isPending ? '#64748b' : '#2563eb';
-      const markerLabel = isCancelled ? 'Cancelled' : isDelivered ? 'Delivered' : isOnHold ? 'On Hold' : isOffRoute ? 'Diverted' : isPending ? 'At Hub' : 'In Transit';
 
       vehicleEl.innerHTML = `
-        <div style="position: absolute; width: 44px; height: 44px; border-radius: 50%; background: ${isOffRoute ? 'rgba(234,88,12,0.3)' : 'rgba(37,99,235,0.25)'}; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
+        <div data-vehicle-pulse style="position: absolute; width: 44px; height: 44px; border-radius: 50%; background: ${isOffRoute ? 'rgba(234,88,12,0.3)' : 'rgba(37,99,235,0.25)'}; ${hasFreshLiveGps ? 'animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;' : ''}"></div>
         <div style="position: relative; width: 36px; height: 36px; background: ${markerBg}; color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(0,0,0,0.35); border: 2.5px solid white;">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="7" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/><path d="M9 14v7"/><path d="M15 14v7"/></svg>
         </div>
-        <span style="position: absolute; bottom: -20px; font-size: 10px; font-weight: 800; background: #0f172a; color: #f8fafc; padding: 2px 8px; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); white-space: nowrap;">
-          ${markerLabel}
+        <span data-vehicle-label style="position: absolute; bottom: -20px; font-size: 10px; font-weight: 800; background: #0f172a; color: #f8fafc; padding: 2px 8px; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); white-space: nowrap;">
+          ${escapePopupHtml(vehicleMarkerLabel)}
         </span>
       `;
       vehicleMarkerRef.current = new maplibregl.Marker({ element: vehicleEl })
         .setLngLat(currentVehicleCoords)
-        .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(`<strong>Delivery Vehicle</strong><br/>Order #${order?.order_number || order?.id}<br/>Driver: ${order?.pilot_assigned || 'IndoFleet Pilot'}${isOffRoute ? '<br/><span style=\"color:#ea580c;font-weight:bold;\">⚠️ Off-Route Diverted</span>' : ''}`))
+        .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(`<strong>Delivery person</strong><br/>Order #${escapePopupHtml(order?.order_number || order?.id)}<br/>Name: ${escapePopupHtml(order?.pilot_assigned || order?.pilot_name || 'Assigned delivery person')}${isOffRoute ? '<br/><span style=\"color:#ea580c;font-weight:bold;\">⚠️ Off-Route Diverted</span>' : ''}`))
         .addTo(map);
 
       const bounds = new maplibregl.LngLatBounds(pickupCoords, pickupCoords);
@@ -551,13 +604,16 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ orde
     });
 
     return () => {
+      extraDriverMarkersRef.current.forEach((marker) => marker.remove());
+      extraDriverMarkersRef.current.clear();
       hubMarkerRef.current?.remove();
       dropMarkerRef.current?.remove();
       vehicleMarkerRef.current?.remove();
       map.remove();
       mapInstanceRef.current = null;
+      lastFittedTargetRef.current = '';
     };
-  }, [mapType]);
+  }, [mapType, useOsmFallback]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
@@ -584,22 +640,137 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ orde
     if (hubMarkerRef.current && pickupCoords) hubMarkerRef.current.setLngLat(pickupCoords);
     if (dropMarkerRef.current && dropCoords) dropMarkerRef.current.setLngLat(dropCoords);
 
-    if (pickupCoords && dropCoords && roadCoordinates.length >= 2) {
+    const activeTargetKey = String(selectedPinKey || order?.trip_id || order?.id || '');
+    if (pickupCoords && dropCoords && roadCoordinates.length >= 2 && lastFittedTargetRef.current !== activeTargetKey) {
       const bounds = new maplibregl.LngLatBounds(pickupCoords, pickupCoords);
       roadCoordinates.forEach(pt => bounds.extend(pt));
       bounds.extend(dropCoords);
       map.fitBounds(bounds, { padding: { top: 55, bottom: 65, left: 35, right: 35 }, maxZoom: 14 });
+      lastFittedTargetRef.current = activeTargetKey;
     }
-  }, [roadCoordinates, pickupCoords, dropCoords, isOffRoute, isCancelled, isDelivered, isOnHold]);
+  }, [roadCoordinates, pickupCoords, dropCoords, isOffRoute, isCancelled, isDelivered, isOnHold, selectedPinKey, order?.trip_id, order?.id]);
 
   useEffect(() => {
     if (vehicleMarkerRef.current && currentVehicleCoords) {
       vehicleMarkerRef.current.setLngLat(currentVehicleCoords);
+      const markerElement = vehicleMarkerRef.current.getElement();
+      markerElement.style.display = hasRealLiveGps ? '' : 'none';
+      const pulse = markerElement.querySelector('[data-vehicle-pulse]');
+      if (pulse instanceof HTMLElement) {
+        pulse.style.animation = hasFreshLiveGps ? 'ping 2s cubic-bezier(0, 0, 0.2, 1) infinite' : 'none';
+      }
+      const markerLabel = markerElement.querySelector('[data-vehicle-label]');
+      if (markerLabel) markerLabel.textContent = vehicleMarkerLabel;
+      const popup = vehicleMarkerRef.current.getPopup();
+      if (popup) {
+        const orderLabel = escapePopupHtml(order?.order_number || order?.id || '');
+        const tripBadge = order?.trip_number ? ` · Trip #${escapePopupHtml(order.trip_number)}` : '';
+        const driverName = escapePopupHtml(order?.pilot_assigned || order?.pilot_name || 'Assigned delivery person');
+        const speedText = Number.isFinite(Number(order?.speed_kmh)) ? `${Math.round(Number(order.speed_kmh))} km/h` : '';
+        const rangeText = order?.serial_range_label ? `<br/>Batch: ${escapePopupHtml(order.serial_range_label)}` : '';
+        const offRouteHtml = isOffRoute ? '<br/><span style="color:#ea580c;font-weight:bold;">Off-Route Diverted</span>' : '';
+        const coordsText = hasRealLiveGps && currentVehicleCoords
+          ? `${currentVehicleCoords[1].toFixed(6)}, ${currentVehicleCoords[0].toFixed(6)}`
+          : '';
+        const mapsLink = coordsText
+          ? `<br/><a href="https://www.google.com/maps?q=${encodeURIComponent(coordsText.replace(/\s+/g, ''))}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:700;text-decoration:underline;">Open in Google Maps ↗</a>`
+          : '';
+        popup.setHTML(`<strong>${driverName}</strong><br/>Order #${orderLabel}${tripBadge}${speedText ? `<br/>Speed: ${speedText}` : ''}${rangeText}${coordsText ? `<br/>GPS: ${coordsText}` : ''}${mapsLink}${offRouteHtml}`);
+      }
     }
-  }, [currentVehicleCoords]);
+    if (hubMarkerRef.current) {
+      const hubPopup = hubMarkerRef.current.getPopup();
+      if (hubPopup) {
+        hubPopup.setHTML(`<strong>IndoFleet Hub</strong><br/>${escapePopupHtml(order?.pickup_address || 'Sector 62, Noida Operations Plant')}`);
+      }
+    }
+    if (dropMarkerRef.current) {
+      const dropPopup = dropMarkerRef.current.getPopup();
+      if (dropPopup) {
+        dropPopup.setHTML(`<strong>Customer Drop Point</strong><br/>${escapePopupHtml(order?.destination_address || order?.drop_address || 'Delivery Address')}`);
+      }
+    }
+  }, [
+    currentVehicleCoords,
+    hasRealLiveGps,
+    hasFreshLiveGps,
+    vehicleMarkerLabel,
+    order?.id,
+    order?.order_number,
+    order?.trip_number,
+    order?.pilot_assigned,
+    order?.pilot_name,
+    order?.speed_kmh,
+    order?.serial_range_label,
+    order?.pickup_address,
+    order?.destination_address,
+    order?.drop_address,
+    isOffRoute
+  ]);
+
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    const existingMarkers = extraDriverMarkersRef.current;
+    const validKeys = new Set<string>();
+
+    const pins = Array.isArray(driverPins) ? driverPins : [];
+    for (const pin of pins) {
+      if (pin.pin_key === selectedPinKey) continue;
+      if (pin.latitude === null || pin.longitude === null) continue;
+      const lat = Number(pin.latitude);
+      const lng = Number(pin.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) continue;
+
+      validKeys.add(pin.pin_key);
+      const label = escapePopupHtml(
+        `${pin.driver_name || 'Driver'}${pin.trip_number ? ` · T${pin.trip_number}` : ''}`
+      );
+      const pinCoords = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+      const pinMapsUrl = `https://www.google.com/maps?q=${encodeURIComponent(`${lat.toFixed(6)},${lng.toFixed(6)}`)}`;
+      const popupHtml = `<strong>${escapePopupHtml(pin.driver_name || 'Driver')}</strong>${pin.is_team_lead ? ' <span style="color:#5a00b8;font-weight:700;">(TL)</span>' : ''}<br/>Order #${escapePopupHtml(pin.order_number || pin.order_id)}${pin.trip_number ? ` · Trip #${escapePopupHtml(pin.trip_number)}` : ''}${pin.vehicle_id ? `<br/>Vehicle: ${escapePopupHtml(pin.vehicle_id)}` : ''}${pin.serial_range_label ? `<br/>Batch: ${escapePopupHtml(pin.serial_range_label)}` : ''}<br/>Speed: ${Math.round(Number(pin.speed_kmh || 0))} km/h · ${escapePopupHtml(pin.status || '')}<br/>GPS: ${pinCoords}<br/><a href="${pinMapsUrl}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:700;text-decoration:underline;">Open in Google Maps ↗</a>`;
+
+      let marker = existingMarkers.get(pin.pin_key);
+      if (!marker) {
+        const el = document.createElement('div');
+        el.className = 'relative flex flex-col items-center cursor-pointer';
+        el.innerHTML = `
+          <div style="width: 30px; height: 30px; background: ${pin.is_team_lead ? '#5a00b8' : '#0f766e'}; color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.3); border: 2px solid white; font-size: 10px; font-weight: 900;">
+            ${pin.trip_number ? `T${escapePopupHtml(pin.trip_number)}` : 'D'}
+          </div>
+          <span data-extra-pin-label style="font-size: 9px; font-weight: 800; background: rgba(15,23,42,0.92); color: #f8fafc; padding: 1px 6px; border-radius: 5px; margin-top: 2px; white-space: nowrap; border: 1px solid rgba(255,255,255,0.15);">
+            ${label}
+          </span>
+        `;
+        el.addEventListener('click', (evt) => {
+          evt.stopPropagation();
+          onSelectPin?.(pin.pin_key);
+        });
+        marker = new maplibregl.Marker({ element: el })
+          .setLngLat([lng, lat])
+          .setPopup(new maplibregl.Popup({ offset: 20 }).setHTML(popupHtml))
+          .addTo(map);
+        existingMarkers.set(pin.pin_key, marker);
+      } else {
+        marker.setLngLat([lng, lat]);
+        const lbl = marker.getElement().querySelector('[data-extra-pin-label]');
+        if (lbl) lbl.textContent = `${pin.driver_name || 'Driver'}${pin.trip_number ? ` · T${pin.trip_number}` : ''}`;
+        const popup = marker.getPopup();
+        if (popup) popup.setHTML(popupHtml);
+      }
+    }
+
+    for (const [key, marker] of existingMarkers.entries()) {
+      if (!validKeys.has(key)) {
+        marker.remove();
+        existingMarkers.delete(key);
+      }
+    }
+  }, [driverPins, selectedPinKey, onSelectPin, mapType]);
 
   const handleRecenter = () => {
-    if (!mapInstanceRef.current || !currentVehicleCoords) return;
+    if (!mapInstanceRef.current || !currentVehicleCoords || !hasRealLiveGps) return;
     mapInstanceRef.current.flyTo({
       center: currentVehicleCoords,
       zoom: 14,
@@ -608,7 +779,22 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ orde
   };
 
   const handleToggleMapType = () => {
+    setUseOsmFallback(false);
     setMapType(prev => (prev === 'roadmap' ? 'satellite' : 'roadmap'));
+  };
+
+  const liveCoordsString = hasRealLiveGps && currentVehicleCoords
+    ? `${currentVehicleCoords[1].toFixed(6)}, ${currentVehicleCoords[0].toFixed(6)}`
+    : '';
+  const liveGoogleMapsUrl = hasRealLiveGps && currentVehicleCoords
+    ? `https://www.google.com/maps?q=${currentVehicleCoords[1].toFixed(6)},${currentVehicleCoords[0].toFixed(6)}`
+    : '';
+
+  const handleCopyCoords = () => {
+    if (!liveCoordsString) return;
+    navigator.clipboard?.writeText(liveCoordsString).catch(() => {});
+    setCoordsCopied(true);
+    setTimeout(() => setCoordsCopied(false), 2000);
   };
 
   if (!hasValidPickup || !hasValidDrop || !pickupCoords || !dropCoords || !currentVehicleCoords) {
@@ -662,8 +848,13 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ orde
       {showHud && (
         <div className={`absolute ${isOffRoute ? 'top-16' : 'top-3'} left-3 z-10 flex flex-col gap-1.5 pointer-events-auto transition-all max-w-[calc(100%-80px)]`}>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 backdrop-blur-md text-slate-800 text-[11px] font-bold shadow-md border border-slate-200/90 truncate">
-            <span className={`w-2 h-2 rounded-full ${isOffRoute ? 'bg-amber-500 animate-ping' : hasRealLiveGps ? 'bg-emerald-500 animate-ping' : 'bg-blue-600 animate-pulse'} shrink-0`} />
-            <span className="truncate">{isOffRoute ? 'Diverted & Recalculating' : hasRealLiveGps ? 'Live GPS Uplink' : 'Live Road Route'}</span>
+            <span className={`w-2 h-2 rounded-full ${isOffRoute && hasFreshLiveGps ? 'bg-amber-500 animate-ping' : hasFreshLiveGps ? 'bg-emerald-500 animate-ping' : hasRealLiveGps ? 'bg-amber-500' : 'bg-slate-500'} shrink-0`} />
+            <span className="truncate">
+              {isDelivered ? 'Delivery complete' : isCancelled ? 'Delivery cancelled' : isOffRoute && hasFreshLiveGps ? 'Delivery person diverted' : isOffRoute && hasRealLiveGps ? 'Last fix was off-route' : hasFreshLiveGps ? 'Delivery person GPS live' : hasRealLiveGps ? gpsAgeSeconds === null ? 'GPS timestamp unavailable' : 'Delivery person GPS stale' : isPending ? 'Awaiting dispatch' : 'Awaiting delivery person GPS'}
+            </span>
+            {hasRealLiveGps && gpsAgeSeconds !== null && !hasFreshLiveGps && (
+              <span className="text-slate-500 font-semibold shrink-0">· last fix {gpsAgeSeconds}s ago</span>
+            )}
             {roadInfo.durationMins !== null && (
               <span className="text-slate-500 font-semibold shrink-0">· ~{roadInfo.durationMins}m ETA</span>
             )}
@@ -690,7 +881,7 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ orde
           type="button"
           onClick={handleToggleMapType}
           className="p-2 rounded-xl bg-white/95 hover:bg-white text-slate-700 shadow-md border border-slate-200/90 transition-all cursor-pointer backdrop-blur flex items-center justify-center"
-          title={mapType === 'roadmap' ? 'Switch to Satellite View' : 'Switch to Roadmap'}
+          title={mapType === 'roadmap' ? 'Switch to Clean Control-Room Map' : 'Switch to Detailed Street Map'}
         >
           <Layers className="w-4 h-4 text-blue-600" />
         </button>
@@ -698,8 +889,9 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ orde
         <button
           type="button"
           onClick={handleRecenter}
-          className="p-2 rounded-xl bg-white/95 hover:bg-white text-blue-600 shadow-md border border-slate-200/90 transition-all cursor-pointer backdrop-blur flex items-center justify-center"
-          title="Recenter on Vehicle"
+          disabled={!hasRealLiveGps}
+          className="p-2 rounded-xl bg-white/95 hover:bg-white text-blue-600 shadow-md border border-slate-200/90 transition-all cursor-pointer backdrop-blur flex items-center justify-center disabled:cursor-not-allowed disabled:opacity-40"
+          title={hasRealLiveGps ? 'Recenter on delivery person' : 'Waiting for delivery person GPS'}
         >
           <Navigation className="w-4 h-4" />
         </button>
@@ -821,6 +1013,34 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({ orde
                     {order?.destination_address || order?.drop_address || 'Customer Destination Pending'}
                   </p>
                 </div>
+
+                {liveCoordsString && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-[11px]">
+                    <span className="font-mono font-bold text-slate-700">
+                      GPS: {liveCoordsString}
+                      {useOsmFallback ? ' · OSM tiles' : ''}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyCoords}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer"
+                      >
+                        {coordsCopied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                        <span>{coordsCopied ? 'Copied' : 'Copy'}</span>
+                      </button>
+                      <a
+                        href={liveGoogleMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-600 text-white font-bold hover:bg-blue-700"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Google Maps</span>
+                      </a>
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between pt-2 border-t border-slate-100 text-xs">
                   <div className="flex items-center gap-3">

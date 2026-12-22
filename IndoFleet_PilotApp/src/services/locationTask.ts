@@ -3,14 +3,67 @@ import * as TaskManager from 'expo-task-manager';
 import * as Location from 'expo-location';
 import * as Battery from 'expo-battery';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { updatePilotLocation } from './api';
-import { getPilotName } from '../config';
+import { updatePilotLocation, updateTripLocation } from './api';
 
 export const LOCATION_TASK_NAME = 'IndoFleet_PILOT_BG_LOCATION';
 const STORAGE_ACTIVE_ORDER_ID = '@IndoFleet_active_order_id';
-const STORAGE_OFFLINE_QUEUE = '@IndoFleet_offline_gps_queue';
+const STORAGE_ACTIVE_TRIP_ID = '@IndoFleet_active_trip_id';
+const STORAGE_OFFLINE_GPS_QUEUE = '@IndoFleet_offline_gps_queue';
+const MAX_OFFLINE_GPS_QUEUE = 50;
+
+interface QueuedGpsPoint {
+  kind: 'trip' | 'order';
+  targetId: string;
+  payload: any;
+}
+
+async function readOfflineGpsQueue(): Promise<QueuedGpsPoint[]> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_OFFLINE_GPS_QUEUE);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeOfflineGpsQueue(items: QueuedGpsPoint[]): Promise<void> {
+  try {
+    if (!items.length) {
+      await AsyncStorage.removeItem(STORAGE_OFFLINE_GPS_QUEUE);
+    } else {
+      await AsyncStorage.setItem(STORAGE_OFFLINE_GPS_QUEUE, JSON.stringify(items.slice(-MAX_OFFLINE_GPS_QUEUE)));
+    }
+  } catch {}
+}
+
+async function flushOfflineGpsQueue(): Promise<boolean> {
+  const queue = await readOfflineGpsQueue();
+  if (!queue.length) return true;
+  const remaining = [...queue];
+  const maxPerTick = 10;
+  let sent = 0;
+  while (remaining.length > 0 && sent < maxPerTick) {
+    const nextItem = remaining[0];
+    try {
+      if (nextItem.kind === 'trip') {
+        await updateTripLocation(nextItem.targetId, nextItem.payload);
+      } else {
+        await updatePilotLocation(nextItem.payload);
+      }
+      remaining.shift();
+      sent++;
+    } catch {
+      await writeOfflineGpsQueue(remaining);
+      return false;
+    }
+  }
+  await writeOfflineGpsQueue(remaining);
+  return true;
+}
 
 let onLocationUpdateListener: ((data: any) => void) | null = null;
+let backgroundLocationUploadInFlight = false;
 
 export function setLocationUpdateListener(listener: ((data: any) => void) | null) {
   onLocationUpdateListener = listener;
@@ -42,9 +95,14 @@ try {
         const { locations } = data;
         if (locations && locations.length > 0) {
           const location = locations[locations.length - 1];
-          const activeOrderId = await AsyncStorage.getItem(STORAGE_ACTIVE_ORDER_ID);
+          const [activeOrderId, activeTripId] = await Promise.all([
+            AsyncStorage.getItem(STORAGE_ACTIVE_ORDER_ID),
+            AsyncStorage.getItem(STORAGE_ACTIVE_TRIP_ID),
+          ]);
 
-          if (activeOrderId) {
+          if ((activeOrderId || activeTripId) && !backgroundLocationUploadInFlight) {
+            backgroundLocationUploadInFlight = true;
+            let payload: any = null;
             try {
               let batteryPct = 100;
               try {
@@ -54,10 +112,8 @@ try {
                 }
               } catch {}
 
-              const pilotName = await getPilotName();
-
-              const payload = {
-                order_id: activeOrderId,
+              payload = {
+                order_id: activeOrderId || '',
                 latitude: location.coords.latitude,
                 longitude: location.coords.longitude,
                 altitude: location.coords.altitude != null ? Math.round(location.coords.altitude) : 45,
@@ -65,63 +121,43 @@ try {
                 heading: location.coords.heading != null && location.coords.heading >= 0 ? Math.round(location.coords.heading) : 0,
                 accuracy: location.coords.accuracy != null ? Math.round(location.coords.accuracy) : 5,
                 battery_pct: batteryPct,
-                pilot_id: pilotName,
-                timestamp: new Date().toISOString(),
+                timestamp: new Date(location.timestamp).toISOString(),
               };
 
-              // Check if we have buffered offline breadcrumbs to flush
-              let pendingQueue: any[] = [];
-              try {
-                const rawQueue = await AsyncStorage.getItem(STORAGE_OFFLINE_QUEUE);
-                if (rawQueue) pendingQueue = JSON.parse(rawQueue);
-              } catch {}
-
-              const finalPayload = {
-                ...payload,
-                ...(Array.isArray(pendingQueue) && pendingQueue.length > 0 ? { batch: pendingQueue } : {})
-              };
-
-              await updatePilotLocation(finalPayload);
-
-              // If flush succeeded, clear offline queue
-              if (Array.isArray(pendingQueue) && pendingQueue.length > 0) {
-                await AsyncStorage.removeItem(STORAGE_OFFLINE_QUEUE).catch(() => {});
+              await flushOfflineGpsQueue();
+              if (activeTripId) {
+                await updateTripLocation(activeTripId, payload);
+              } else {
+                await updatePilotLocation(payload);
               }
 
               if (onLocationUpdateListener) {
                 onLocationUpdateListener({
                   location,
-                  payload: finalPayload,
-                  success: true,
-                  flushedOfflineCount: pendingQueue.length
+                  payload,
+                  success: true
                 });
               }
             } catch (err: any) {
-              console.warn('Background sync error (offline buffering active):', err.message);
-              // Save point to local offline buffer queue
-              try {
-                const rawQueue = await AsyncStorage.getItem(STORAGE_OFFLINE_QUEUE);
-                let queue = rawQueue ? JSON.parse(rawQueue) : [];
-                if (!Array.isArray(queue)) queue = [];
+              if (payload) {
+                const queue = await readOfflineGpsQueue();
                 queue.push({
-                  latitude: location.coords.latitude,
-                  longitude: location.coords.longitude,
-                  speed: location.coords.speed != null && location.coords.speed >= 0 ? Math.round(location.coords.speed * 3.6) : 0,
-                  heading: location.coords.heading != null && location.coords.heading >= 0 ? Math.round(location.coords.heading) : 0,
-                  timestamp: new Date().toISOString()
+                  kind: activeTripId ? 'trip' : 'order',
+                  targetId: activeTripId || activeOrderId || '',
+                  payload
                 });
-                if (queue.length > 50) queue = queue.slice(-50); // Keep last 50 breadcrumbs
-                await AsyncStorage.setItem(STORAGE_OFFLINE_QUEUE, JSON.stringify(queue));
-              } catch {}
-
+                await writeOfflineGpsQueue(queue);
+              }
+              console.warn('Background location queued offline; will sync on reconnect:', err.message);
               if (onLocationUpdateListener) {
                 onLocationUpdateListener({
                   location,
                   error: err.message,
-                  success: false,
-                  bufferedOffline: true
+                  success: false
                 });
               }
+            } finally {
+              backgroundLocationUploadInFlight = false;
             }
           }
         }
@@ -155,9 +191,14 @@ export async function requestLocationPermissions(): Promise<{ foreground: boolea
   }
 }
 
-export async function startTracking(orderId: string): Promise<boolean> {
+export async function startTracking(orderId: string, tripId?: string | null): Promise<boolean> {
   try {
     await AsyncStorage.setItem(STORAGE_ACTIVE_ORDER_ID, orderId);
+    if (tripId) {
+      await AsyncStorage.setItem(STORAGE_ACTIVE_TRIP_ID, tripId);
+    } else {
+      await AsyncStorage.removeItem(STORAGE_ACTIVE_TRIP_ID);
+    }
 
     const permissions = await requestLocationPermissions();
     if (!permissions.foreground) {
@@ -206,6 +247,7 @@ export async function startTracking(orderId: string): Promise<boolean> {
 export async function stopTracking(): Promise<void> {
   try {
     await AsyncStorage.removeItem(STORAGE_ACTIVE_ORDER_ID);
+    await AsyncStorage.removeItem(STORAGE_ACTIVE_TRIP_ID);
     if (Platform.OS !== 'web') {
       const isRegistered = await TaskManager.isTaskRegisteredAsync(LOCATION_TASK_NAME);
       if (isRegistered) {

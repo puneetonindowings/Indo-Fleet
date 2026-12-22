@@ -296,8 +296,8 @@ export const SupportPage: React.FC<SupportPageProps> = ({ onNavigate, currentUse
       return;
     }
     setIsSubmitting(true);
-    setFormError('');
-
+    setFormError(''); 
+  
     try {
       const res = await fetch(`${API_BASE_URL}/api/delivery/support/expert-request`, {
         method: 'POST',

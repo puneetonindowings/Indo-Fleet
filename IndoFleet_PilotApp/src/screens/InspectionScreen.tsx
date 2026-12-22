@@ -50,6 +50,7 @@ import {
 
 interface InspectionScreenProps {
   order: DeliveryOrder | null;
+  tripId?: string | null;
   inspectedDroneId?: string;
   inspectedDroneIds?: string[];
   stage?: 'hub_pickup' | 'customer_delivery';
@@ -70,6 +71,7 @@ interface MediaItem {
 
 export const InspectionScreen: React.FC<InspectionScreenProps> = ({
   order,
+  tripId,
   inspectedDroneId,
   inspectedDroneIds = [],
   stage = 'customer_delivery',
@@ -595,17 +597,8 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
     if (!order) return;
     setRequestingCustOtp(true);
     try {
-      const res: any = await requestCustomerDeliveryOtp(order.id);
-      const code = res?.otp || res?.customer_otp;
-      if (code) {
-        setCustomerOtp(String(code));
-      }
-      Alert.alert(
-        'Customer OTP Dispatched',
-        code
-          ? `${res.message || 'Verification code sent.'}\n\n[Testing Delivery PIN: ${code}]`
-          : (res.message || 'Verification code sent to customer registered contact.')
-      );
+      const res = await requestCustomerDeliveryOtp(order.id);
+      Alert.alert('Customer OTP Dispatched', res.message || 'Verification code sent to the customer’s registered contact.');
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Could not request customer OTP.');
     } finally {
@@ -617,22 +610,8 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
     if (!order) return;
     setRequestingPilotOtp(true);
     try {
-      const res: any = await requestPilotDeliveryOtp(
-        order.id,
-        pilotUser?.email,
-        pilotUser?.phone,
-        pilotUser?.name
-      );
-      const code = res?.otp || res?.pilot_otp;
-      if (code) {
-        setPilotOtp(String(code));
-      }
-      Alert.alert(
-        'Delivery OTP Dispatched',
-        code
-          ? `${res.message || 'Delivery Partner OTP sent.'}\n\n[Testing Delivery PIN: ${code}]`
-          : (res.message || 'Delivery Partner OTP sent to your registered email.')
-      );
+      const res = await requestPilotDeliveryOtp(order.id);
+      Alert.alert('Delivery OTP Dispatched', res.message || 'Verification code sent to your registered contact.');
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Could not request delivery OTP.');
     } finally {
@@ -690,6 +669,7 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
       const res = await submitPostDeliveryInspection({
         drone_id: targetDrone,
         delivery_id: order?.id,
+        ...(tripId ? { trip_id: tripId } : {}),
         stage: isHub ? 'hub_pickup' : 'customer_delivery',
         inspection_type: isHub ? 'HUB_PRE_FLIGHT_CHECK' : 'DELIVERY_PERSON_CHECK',
         cargo_bay_condition: hasAnyDefect ? 'JAMMED_DEFECT' : 'CLEAN_RELEASE',
@@ -765,7 +745,6 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
           final_latitude: currentCoords?.latitude,
           final_longitude: currentCoords?.longitude,
           delivery_notes: fieldNotes.trim() || 'Verified via Drone Field Check, Customer OTP & Delivery Partner OTP',
-          pilot_name: pilotUser?.name || 'Delivery Partner',
           inspection_id: inspectionId,
         });
       }

@@ -189,7 +189,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
   const [showFirstTimeModal, setShowFirstTimeModal] = useState(false);
   const [pendingUser, setPendingUser] = useState<DeliveryUser | null>(null);
   const [pendingToken, setPendingToken] = useState<string>('');
-  const [ftChannel, setFtChannel] = useState<'email' | 'phone'>('email');
+  const [ftChannel, setFtChannel] = useState<'email'>('email');
   const [ftOtpSent, setFtOtpSent] = useState(false);
   const [ftOtp, setFtOtp] = useState('');
   const [ftNewPass, setFtNewPass] = useState('');
@@ -202,13 +202,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
     setFtLoading(true);
     setFtError('');
     try {
-      const target = ftChannel === 'email' ? pendingUser.email : pendingUser.phone;
+      const target = pendingUser.email;
       const res = await fetch(`${API_BASE_URL}/api/delivery/auth/send-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(ftChannel === 'email'
-          ? { email: target, purpose: 'first-time-password' }
-          : { phone: target, purpose: 'first-time-password' }),
+        body: JSON.stringify({ email: target, purpose: 'first-time-password' }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -243,7 +241,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
     setFtError('');
 
     try {
-      const target = ftChannel === 'email' ? pendingUser.email : pendingUser.phone;
+      const target = pendingUser.email;
       const res = await fetch(`${API_BASE_URL}/api/delivery/auth/first-time-change-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -506,43 +504,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
     }
   };
 
-  const handleSendPhoneOtp = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const cleanPhone = phone.replace(/[^0-9]/g, '').slice(-10);
-
-    if (cleanPhone.length < 10) {
-      setError('Please enter a valid 10-digit mobile number.');
-      return;
-    }
-
-    setLoading(true);
-    setError('');
-
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/delivery/auth/send-otp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: cleanPhone }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Access Denied: Phone number not registered. Please contact Administrator.');
-        return;
-      }
-
-      setOtpDestination(data.destination || `+91 ${cleanPhone}`);
-      setOtpStep(true);
-      setResendTimer(60);
-      setCanResend(false);
-      setOtpDigits(['', '', '', '', '', '']);
-      setTimeout(() => otpInputsRef.current[0]?.focus(), 150);
-    } catch {
-      setError('Cannot connect to authentication server. Please verify backend service.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleVerifyOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const fullOtp = otpDigits.join('');
@@ -583,7 +544,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
         setPendingUser(user);
         setPendingToken(token);
         setShowFirstTimeModal(true);
-        setFtChannel(isEmail ? 'email' : 'phone');
+        setFtChannel('email');
         return;
       }
 
@@ -759,7 +720,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
                   Send Verification OTP To
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -778,26 +739,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
                       <span className="text-xs font-bold text-slate-900">Email</span>
                     </div>
                     <p className="text-[11px] text-slate-500 truncate mt-1">{pendingUser.email || 'N/A'}</p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFtChannel('phone');
-                      setFtOtpSent(false);
-                      setFtError('');
-                    }}
-                    className={`p-3 rounded-xl border text-left transition-all ${
-                      ftChannel === 'phone'
-                        ? 'border-[#191b30] bg-slate-50 ring-2 ring-[#191b30]/15'
-                        : 'border-slate-200 hover:border-slate-300 bg-white'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <Phone className={`w-4 h-4 ${ftChannel === 'phone' ? 'text-[#191b30]' : 'text-slate-400'}`} />
-                      <span className="text-xs font-bold text-slate-900">SMS / Mobile</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 truncate mt-1">+91 {pendingUser.phone || 'N/A'}</p>
                   </button>
                 </div>
               </div>
@@ -1118,7 +1059,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
                     <span className="font-bold text-slate-900">{otpDestination}</span>.
                   </p>
                   <p className="text-[11px] text-purple-700 bg-purple-50 border border-purple-200/60 rounded-lg px-2.5 py-1.5 mb-5 font-semibold">
-                    💡 Tip: You can enter the OTP received on either your Email or Mobile SMS.
+                    💡 Tip: Enter the 6-digit OTP sent to your registered email.
                   </p>
 
                   <form onSubmit={handleVerifyOtp} className="space-y-5">
@@ -1337,7 +1278,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
                     <span className="font-bold text-slate-900">{otpDestination}</span>.
                   </p>
                   <p className="text-[11px] text-purple-700 bg-purple-50 border border-purple-200/60 rounded-lg px-2.5 py-1.5 mb-5 font-semibold">
-                    💡 Tip: You can enter the OTP received on either your Mobile SMS or Email.
+                    💡 Tip: Enter the 6-digit OTP sent to your registered email.
                   </p>
 
                   <form onSubmit={handleVerifyOtp} className="space-y-5">
@@ -1382,11 +1323,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
                     </button>
 
                     <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
-                      <span>Didn't receive SMS?</span>
+                      <span>Didn't receive email?</span>
                       {canResend ? (
                         <button
                           type="button"
-                          onClick={() => handleSendPhoneOtp()}
+                          onClick={() => handleSendEmailOtp()}
                           className="font-bold text-[#5a00b8] hover:underline"
                         >
                           Resend OTP

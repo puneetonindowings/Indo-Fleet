@@ -57,7 +57,6 @@ import {
 } from 'lucide-react';
 import { DeliveryUser } from '../types';
 import { API_BASE_URL } from '../config/api';
-import { sendFirebasePhoneOtp, verifyFirebasePhoneOtp } from '../config/firebase';
 import PhoneInput from '../components/PhoneInput';
 import { parsePhone } from '../data/countries';
 import { DroneImportRow, parseDroneImportFile } from '../utils/droneImport';
@@ -168,15 +167,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
 
   const [inventoryOtpSent, setInventoryOtpSent] = useState(false);
   const [inventoryOtp, setInventoryOtp] = useState('');
-  const [inventoryOtpChannel, setInventoryOtpChannel] = useState<'email' | 'phone' | 'both'>('both');
+  const [inventoryOtpChannel] = useState<'email'>('email');
 
   const [provName, setProvName] = useState('');
   const [provEmail, setProvEmail] = useState('');
   const [provPhone, setProvPhone] = useState('');
-  const [provRole, setProvRole] = useState<'admin' | 'fleet_manager' | 'dispatcher' | 'support' | 'customer'>('dispatcher');
+  const [provRole, setProvRole] = useState<'admin' | 'fleet_manager' | 'dispatcher' | 'support' | 'customer' | 'delivery' | 'pilot'>('dispatcher');
+  const [provIsTeamLead, setProvIsTeamLead] = useState(false);
+  const [provTeamLeadId, setProvTeamLeadId] = useState('');
   const [provTempPass, setProvTempPass] = useState('');
+  const [teamLeadUpdating, setTeamLeadUpdating] = useState(false);
 
-  const [adminOtpChannel, setAdminOtpChannel] = useState<'email' | 'phone' | 'both'>('both');
+  const availableTeamLeads = users.filter(
+    (u: any) => ['delivery', 'pilot'].includes(u.role) && u.is_team_lead && u.status === 'active'
+  );
+
+  const [adminOtpChannel] = useState<'email'>('email');
   const [adminOtpSent, setAdminOtpSent] = useState(false);
   const [adminOtp, setAdminOtp] = useState('');
   const [adminOtpLoading, setAdminOtpLoading] = useState(false);
@@ -333,7 +339,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
 
   const fetchSosAlerts = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/api/delivery/admin/sos-alerts`);
+      const token = localStorage.getItem('iw_delivery_token') || '';
+      const res = await fetch(`${API_BASE_URL}/api/delivery/admin/sos-alerts`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.alerts)) {
@@ -411,12 +420,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
     setAdminOtpLoading(true);
     setAdminOtpError('');
     try {
-      if ((adminOtpChannel === 'phone' || adminOtpChannel === 'both') && currentUser?.phone) {
-        sendFirebasePhoneOtp(currentUser.phone, 'recaptcha-container').then((fb) => {
-          if (fb.success) console.log('[Firebase Phone Auth] Real SMS OTP dispatched to', currentUser.phone);
-        });
-      }
-
       const res = await fetch(`${API_BASE_URL}/api/delivery/admin/request-provision-otp`, {
         method: 'POST',
         headers: {
@@ -470,6 +473,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
           email: provEmail.trim(),
           phone: provPhone.trim(),
           role: provRole,
+          is_team_lead: (provRole === 'delivery' || provRole === 'pilot') ? provIsTeamLead : false,
+          team_lead_id: (provRole === 'delivery' || provRole === 'pilot') && !provIsTeamLead && provTeamLeadId ? provTeamLeadId : null,
           temporaryPassword: provTempPass.trim(),
           loginUrl: `${window.location.origin}/login`
         })
@@ -502,7 +507,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
 
   const [resendEmailLoading, setResendEmailLoading] = useState(false);
   const [resendEmailStatus, setResendEmailStatus] = useState<{ success: boolean; message: string } | null>(null);
-  const [resendPassInput, setResendPassInput] = useState('123123');
+  const defaultResendPassword = String((import.meta as any).env?.VITE_DEFAULT_RESEND_PASSWORD || '');
+  const [resendPassInput, setResendPassInput] = useState(defaultResendPassword);
 
   const handleResendCredentialsEmail = async (userId: string, tempPass: string) => {
     setResendEmailLoading(true);
@@ -537,6 +543,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
     setProvEmail('');
     setProvPhone('');
     setProvRole('dispatcher');
+    setProvIsTeamLead(false);
+    setProvTeamLeadId('');
     setProvTempPass('');
     setAdminOtpSent(false);
     setAdminOtp('');
@@ -550,12 +558,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
     setAdminOtpError('');
     setAdminOtpLoading(true);
     try {
-      if ((inventoryOtpChannel === 'phone' || inventoryOtpChannel === 'both') && currentUser?.phone) {
-        sendFirebasePhoneOtp(currentUser.phone, 'recaptcha-container').then((fb) => {
-          if (fb.success) console.log('[Firebase Phone Auth] Real SMS OTP dispatched to', currentUser.phone);
-        });
-      }
-
       const res = await fetch(`${API_BASE_URL}/api/delivery/admin/request-inventory-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -578,9 +580,44 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
   };
 
   const inventoryOtpFields = () => ({
-    adminTarget: inventoryOtpChannel === 'phone' ? currentUser?.phone : inventoryOtpChannel === 'email' ? currentUser?.email : 'both',
+    adminTarget: currentUser?.email || '',
     otp: inventoryOtp.trim()
   });
+
+  const handleUpdateTeamLeadSettings = async (user: any, isTeamLead: boolean, teamLeadId: string | null) => {
+    setTeamLeadUpdating(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/delivery/users/${encodeURIComponent(user.id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('iw_delivery_token') || ''}`
+        },
+        body: JSON.stringify({
+          is_team_lead: isTeamLead,
+          team_lead_id: isTeamLead ? null : (teamLeadId || null)
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Could not update Team Lead settings.');
+        return;
+      }
+      setUsers((prev) => prev.map((u) => (u.id === user.id ? data.user : u)));
+      setSelectedUser(data.user);
+      showToast(
+        isTeamLead
+          ? `${user.name} is now a Team Lead (TL).`
+          : teamLeadId
+            ? `${user.name} assigned under selected Team Lead.`
+            : `${user.name} Team Lead assignment cleared.`
+      );
+    } catch {
+      showToast('Failed to update Team Lead settings.');
+    } finally {
+      setTeamLeadUpdating(false);
+    }
+  };
 
   const handleRestrictionToggle = async (user: any) => {
     const nextStatus = user.status === 'restricted' ? 'active' : 'restricted';
@@ -1073,7 +1110,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
 
 
       {mobileSidebarOpen && (
-        <div className="md:hidden fixed inset-0 z-50 flex">
+        <div className="md:hidden fixed inset-0 z-[120] flex">
 
           <div
             className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs transition-opacity animate-in fade-in"
@@ -1494,8 +1531,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                               <div className="flex items-center gap-2.5">
                                 <div className="w-8 h-8 rounded-xl bg-purple-50 text-[#5a00b8] font-black flex items-center justify-center shrink-0">{u.name?.[0]?.toUpperCase() || 'U'}</div>
                                 <div>
-                                  <p className="font-bold text-slate-900">{u.name}</p>
-                                  <p className="text-[10px] text-slate-400 font-mono">{u.id}</p>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <p className="font-bold text-slate-900">{u.name}</p>
+                                    {u.is_team_lead && (
+                                      <span className="px-1.5 py-0.5 rounded-md bg-[#5a00b8] text-white text-[9px] font-black uppercase tracking-wide">
+                                        TL
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[10px] text-slate-400 font-mono">
+                                    {u.id}
+                                    {!u.is_team_lead && u.team_lead_id
+                                      ? ` · Under: ${users.find((tl: any) => tl.id === u.team_lead_id)?.name || 'TL'}`
+                                      : ''}
+                                  </p>
                                 </div>
                               </div>
                             </td>
@@ -1710,7 +1759,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                           <label className="block text-xs font-bold text-slate-700 mb-1.5">Assigned Operational Role *</label>
                           <select
                             value={provRole}
-                            onChange={(e) => setProvRole(e.target.value as any)}
+                            onChange={(e) => {
+                              const nextRole = e.target.value as any;
+                              setProvRole(nextRole);
+                              if (nextRole !== 'delivery' && nextRole !== 'pilot') {
+                                setProvIsTeamLead(false);
+                                setProvTeamLeadId('');
+                              }
+                            }}
                             className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold bg-white focus:outline-none focus:border-[#5a00b8]"
                           >
                             <option value="admin">Admin</option>
@@ -1721,6 +1777,44 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                             <option value="customer">Customer</option>
                           </select>
                         </div>
+
+                        {(provRole === 'delivery' || provRole === 'pilot') && (
+                          <div className="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200 space-y-3">
+                            <label className="flex items-center gap-2.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={provIsTeamLead}
+                                onChange={(e) => {
+                                  setProvIsTeamLead(e.target.checked);
+                                  if (e.target.checked) setProvTeamLeadId('');
+                                }}
+                                className="w-4 h-4 accent-[#5a00b8]"
+                              />
+                              <span className="text-xs font-bold text-purple-950">
+                                Make this delivery person a Team Lead (TL)
+                              </span>
+                            </label>
+                            {!provIsTeamLead && (
+                              <div>
+                                <label className="block text-[11px] font-bold text-purple-900 mb-1">
+                                  Assign under Team Lead (optional)
+                                </label>
+                                <select
+                                  value={provTeamLeadId}
+                                  onChange={(e) => setProvTeamLeadId(e.target.value)}
+                                  className="w-full px-3 py-2 rounded-xl border border-purple-200 text-xs font-semibold bg-white focus:outline-none focus:border-[#5a00b8]"
+                                >
+                                  <option value="">No Team Lead (Independent Driver)</option>
+                                  {availableTeamLeads.map((tl: any) => (
+                                    <option key={tl.id} value={tl.id}>
+                                      {tl.name} ({tl.email})
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         <div>
                           <label className="block text-xs font-bold text-slate-700 mb-1.5">Initial Password</label>
@@ -2585,12 +2679,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                     type="text"
                     value={resendPassInput}
                     onChange={(e) => setResendPassInput(e.target.value)}
-                    placeholder="Enter password (default: 123123)"
+                    placeholder={defaultResendPassword ? 'Leave blank to use configured env default' : 'Leave blank to auto-generate strong password'}
                     className="flex-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-mono font-bold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#5a00b8]"
                   />
                   <button
                     type="button"
-                    onClick={() => handleResendCredentialsEmail(selectedUser.id, resendPassInput.trim() || '123123')}
+                    onClick={() => handleResendCredentialsEmail(selectedUser.id, resendPassInput.trim() || defaultResendPassword)}
                     disabled={resendEmailLoading}
                     className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#5a00b8] hover:bg-[#2a005c] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs disabled:opacity-60 cursor-pointer shrink-0"
                   >
@@ -2598,6 +2692,52 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                     {resendEmailLoading ? 'Updating & Sending...' : 'Update DB & Send Email'}
                   </button>
                 </div>
+              </div>
+            )}
+            {['delivery', 'pilot'].includes(selectedUser.role) && (
+              <div className="mb-4 rounded-xl border border-purple-200 bg-purple-50/70 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-purple-950">
+                    Team Lead &amp; Driver Hierarchy
+                  </span>
+                  {selectedUser.is_team_lead && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#5a00b8] text-white text-[10px] font-bold">
+                      TEAM LEAD (TL)
+                    </span>
+                  )}
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={teamLeadUpdating}
+                    checked={Boolean(selectedUser.is_team_lead)}
+                    onChange={(e) => handleUpdateTeamLeadSettings(selectedUser, e.target.checked, null)}
+                    className="w-4 h-4 accent-[#5a00b8]"
+                  />
+                  <span className="text-xs font-semibold text-slate-800">
+                    Enable as Team Lead (can split assigned orders to linked drivers)
+                  </span>
+                </label>
+                {!selectedUser.is_team_lead && (
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-700 shrink-0">Assigned Team Lead:</span>
+                    <select
+                      disabled={teamLeadUpdating}
+                      value={selectedUser.team_lead_id || ''}
+                      onChange={(e) => handleUpdateTeamLeadSettings(selectedUser, false, e.target.value || null)}
+                      className="flex-1 px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#5a00b8]"
+                    >
+                      <option value="">Independent Driver (No TL)</option>
+                      {availableTeamLeads
+                        .filter((tl: any) => tl.id !== selectedUser.id)
+                        .map((tl: any) => (
+                          <option key={tl.id} value={tl.id}>
+                            {tl.name} ({tl.email})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
               </div>
             )}
             <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
@@ -2864,9 +3004,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                       className="w-full px-3 py-2 rounded-xl border border-purple-300 text-xs font-mono font-bold tracking-widest text-slate-900 bg-white focus:outline-none focus:border-[#5a00b8]"
                     />
                     <p className="text-[11px] text-purple-700 font-medium">
-                      💡 Tip: {inventoryOtpChannel === 'both'
-                        ? 'You can enter the OTP received on either your Email or Mobile SMS.'
-                        : `Enter the 6-digit OTP sent to your registered ${inventoryOtpChannel}.`}
+                      💡 Tip: Enter the 6-digit OTP sent to your registered email.
                     </p>
                   </div>
                 )}
@@ -3024,9 +3162,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                       className="w-full px-3 py-2 rounded-xl border border-purple-300 text-xs font-mono font-bold tracking-widest text-slate-900 bg-white focus:outline-none focus:border-[#5a00b8]"
                     />
                     <p className="text-[11px] text-purple-700 font-medium">
-                      💡 Tip: {inventoryOtpChannel === 'both'
-                        ? 'You can enter the OTP received on either your Email or Mobile SMS.'
-                        : `Enter the 6-digit OTP sent to your registered ${inventoryOtpChannel}.`}
+                      💡 Tip: Enter the 6-digit OTP sent to your registered email.
                     </p>
                   </div>
                 )}
@@ -3536,7 +3672,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                     </button>
                   </div>
                   <p className="text-[11px] text-amber-900 leading-snug">
-                    To freeze mission transit, verify your identity with the 6-digit security code sent to your registered email/phone.
+                    To freeze mission transit, verify your identity with the 6-digit security code sent to your registered email.
                   </p>
                   {manageOtpSent && (
                     <div className="space-y-1 pt-1.5 border-t border-amber-200">

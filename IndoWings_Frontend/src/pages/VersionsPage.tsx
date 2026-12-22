@@ -65,7 +65,6 @@ const RELEASES: ReleaseNote[] = [
     status: 'LTS',
     summary: 'Core enterprise UAV fleet telemetry platform delivering encrypted Ground Control Station (GCS) telemetry, multi-aircraft airspace monitoring, and automated Return-to-Hub (RTH) failsafes.',
     installerName: 'IndoFleet-GCS-v3.4.0-Win64.exe',
-    sha256: 'F92C784198234DBC89021E47983210ABCE891745678912344567891234567890',
     newFeatures: [
       'Multi-UAV Fleet Command: Centralized dispatch board tracking up to 50 active airborne missions across NCR corridors.',
       'Dual LTE/5G Telemetry Failsafe: Redundant cellular data uplink with automatic hot-standby failover upon signal drop.',

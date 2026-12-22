@@ -16,9 +16,83 @@ export interface RouteResult {
   coordinates: [number, number][]; // [lng, lat] GeoJSON format
 }
 
-const geocodeCache = new Map<string, { result: GeocodeResult | null; timestamp: number }>();
-const routeCache = new Map<string, { result: RouteResult | null; timestamp: number }>();
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export interface LookupOptions {
+  attemptTimeoutMs?: number;
+  totalTimeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+interface CacheEntry<T> {
+  result: T;
+  expiresAt: number;
+}
+
+const geocodeCache = new Map<string, CacheEntry<GeocodeResult | null>>();
+const routeCache = new Map<string, CacheEntry<RouteResult | null>>();
+
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours for confirmed provider results
+const NEGATIVE_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes for confirmed no-match responses
+const ERROR_CACHE_TTL_MS = 60 * 1000; // 60 seconds for transient timeouts/errors or synthetic fallbacks
+const MAX_CACHE_ENTRIES = 1000;
+
+const DEFAULT_GEOCODE_ATTEMPT_TIMEOUT_MS = 2500;
+const DEFAULT_GEOCODE_TOTAL_TIMEOUT_MS = 4000;
+const DEFAULT_ROUTE_ATTEMPT_TIMEOUT_MS = 2500;
+const DEFAULT_ROUTE_TOTAL_TIMEOUT_MS = 4000;
+
+function setCacheEntry<T>(cache: Map<string, CacheEntry<T>>, key: string, result: T, ttlMs: number) {
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    const now = Date.now();
+    for (const [k, entry] of cache) {
+      if (entry.expiresAt <= now) cache.delete(k);
+    }
+    if (cache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, { result, expiresAt: Date.now() + ttlMs });
+}
+
+function getCacheEntry<T>(cache: Map<string, CacheEntry<T>>, key: string): { hit: true; value: T } | { hit: false } {
+  const entry = cache.get(key);
+  if (!entry) return { hit: false };
+  if (entry.expiresAt <= Date.now()) {
+    cache.delete(key);
+    return { hit: false };
+  }
+  return { hit: true, value: entry.result };
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  parentSignal?: AbortSignal
+): Promise<Response> {
+  if (timeoutMs <= 0) {
+    throw new Error('Request deadline exceeded');
+  }
+  if (parentSignal?.aborted) {
+    throw new Error('Request aborted');
+  }
+
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  if (parentSignal) {
+    parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  }
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timeoutId);
+    if (parentSignal) {
+      parentSignal.removeEventListener('abort', onParentAbort);
+    }
+  }
+}
 
 export function resolveKnownLocation(rawAddress: string): GeocodeResult | null {
   if (!rawAddress || typeof rawAddress !== 'string') return null;
@@ -142,7 +216,7 @@ function cleanAddressCandidates(raw: string): string[] {
 /**
  * Geocodes an address string to real world latitude and longitude.
  */
-export async function geocodeAddress(rawAddress: string): Promise<GeocodeResult | null> {
+export async function geocodeAddress(rawAddress: string, options: LookupOptions = {}): Promise<GeocodeResult | null> {
   if (!rawAddress || typeof rawAddress !== 'string') return null;
 
   const known = resolveKnownLocation(rawAddress);
@@ -150,20 +224,31 @@ export async function geocodeAddress(rawAddress: string): Promise<GeocodeResult 
 
   const cacheKey = rawAddress.trim().toLowerCase();
 
-  const cached = geocodeCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    return cached.result;
+  const cached = getCacheEntry(geocodeCache, cacheKey);
+  if (cached.hit) {
+    return cached.value;
   }
 
   const candidates = cleanAddressCandidates(rawAddress);
   if (candidates.length === 0) return null;
 
+  const attemptTimeoutMs = Math.max(250, options.attemptTimeoutMs ?? DEFAULT_GEOCODE_ATTEMPT_TIMEOUT_MS);
+  const totalTimeoutMs = Math.max(attemptTimeoutMs, options.totalTimeoutMs ?? DEFAULT_GEOCODE_TOTAL_TIMEOUT_MS);
+  const deadline = Date.now() + totalTimeoutMs;
+  const remainingMs = () => Math.min(attemptTimeoutMs, deadline - Date.now());
+  let encounteredTransientError = false;
+
   const googleKey = process.env.GOOGLE_MAPS_API_KEY?.trim();
   if (googleKey) {
     for (const q of candidates) {
+      const budget = remainingMs();
+      if (budget <= 0 || options.signal?.aborted) {
+        encounteredTransientError = true;
+        break;
+      }
       try {
         const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(q)}&key=${googleKey}`;
-        const res = await fetch(url);
+        const res = await fetchWithTimeout(url, { headers: { 'Accept': 'application/json' } }, budget, options.signal);
         if (res.ok) {
           const data = await res.json();
           if (data.status === 'OK' && data.results && data.results[0]?.geometry?.location) {
@@ -173,26 +258,42 @@ export async function geocodeAddress(rawAddress: string): Promise<GeocodeResult 
               lng: Number(loc.lng),
               displayName: data.results[0].formatted_address || q
             };
-            geocodeCache.set(cacheKey, { result, timestamp: Date.now() });
+            setCacheEntry(geocodeCache, cacheKey, result, CACHE_TTL_MS);
             return result;
           }
+          if (data.status && data.status !== 'ZERO_RESULTS') {
+            encounteredTransientError = true;
+          }
+        } else {
+          encounteredTransientError = true;
         }
       } catch (gErr) {
-        console.warn('[Geocoding] Google geocode failed, trying OpenStreetMap:', gErr);
+        encounteredTransientError = true;
+        console.warn('[Geocoding] Google geocode failed or timed out, trying OpenStreetMap:', gErr instanceof Error ? gErr.message : gErr);
         break;
       }
     }
   }
 
   for (const q of candidates) {
+    const budget = remainingMs();
+    if (budget <= 0 || options.signal?.aborted) {
+      encounteredTransientError = true;
+      break;
+    }
     try {
       const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&limit=1`;
-      const res = await fetch(url, {
-        headers: {
-          'User-Agent': 'IndoFleet-Logistics-Platform/1.0 (connect@indowings.com)',
-          'Accept': 'application/json'
-        }
-      });
+      const res = await fetchWithTimeout(
+        url,
+        {
+          headers: {
+            'User-Agent': 'IndoFleet-Logistics-Platform/1.0 (connect@indowings.com)',
+            'Accept': 'application/json'
+          }
+        },
+        budget,
+        options.signal
+      );
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data) && data[0]?.lat && data[0]?.lon) {
@@ -201,15 +302,23 @@ export async function geocodeAddress(rawAddress: string): Promise<GeocodeResult 
             lng: parseFloat(data[0].lon),
             displayName: data[0].display_name || q
           };
-          geocodeCache.set(cacheKey, { result, timestamp: Date.now() });
+          setCacheEntry(geocodeCache, cacheKey, result, CACHE_TTL_MS);
           return result;
         }
+      } else {
+        encounteredTransientError = true;
       }
-    } catch (nomErr) {
+    } catch {
+      encounteredTransientError = true;
     }
   }
 
-  geocodeCache.set(cacheKey, { result: null, timestamp: Date.now() });
+  setCacheEntry(
+    geocodeCache,
+    cacheKey,
+    null,
+    encounteredTransientError ? ERROR_CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS
+  );
   return null;
 }
 
@@ -237,13 +346,18 @@ export function generateFallbackRoute(pickup: [number, number], drop: [number, n
 
 export async function getRoadRoute(
   pickupCoords: [number, number], // [lng, lat]
-  dropCoords: [number, number]    // [lng, lat]
+  dropCoords: [number, number],   // [lng, lat]
+  options: LookupOptions = {}
 ): Promise<RouteResult | null> {
   const cacheKey = `${pickupCoords[0].toFixed(4)},${pickupCoords[1].toFixed(4)}->${dropCoords[0].toFixed(4)},${dropCoords[1].toFixed(4)}`;
-  const cached = routeCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS && cached.result) {
-    return cached.result;
+  const cached = getCacheEntry(routeCache, cacheKey);
+  if (cached.hit && cached.value) {
+    return cached.value;
   }
+
+  const attemptTimeoutMs = Math.max(250, options.attemptTimeoutMs ?? DEFAULT_ROUTE_ATTEMPT_TIMEOUT_MS);
+  const totalTimeoutMs = Math.max(attemptTimeoutMs, options.totalTimeoutMs ?? DEFAULT_ROUTE_TOTAL_TIMEOUT_MS);
+  const deadline = Date.now() + totalTimeoutMs;
 
   const endpoints = [
     `https://router.project-osrm.org/route/v1/driving/${pickupCoords[0]},${pickupCoords[1]};${dropCoords[0]},${dropCoords[1]}?overview=full&geometries=geojson`,
@@ -251,16 +365,18 @@ export async function getRoadRoute(
   ];
 
   for (const url of endpoints) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6500);
-      const res = await fetch(url, {
-        headers: { 'Accept': 'application/json', 'User-Agent': 'IndoFleetLogistics/1.0' },
-        signal: controller.signal
-      }).catch(() => null);
-      clearTimeout(timeoutId);
+    const budget = Math.min(attemptTimeoutMs, deadline - Date.now());
+    if (budget <= 0 || options.signal?.aborted) break;
 
-      if (res && res.ok) {
+    try {
+      const res = await fetchWithTimeout(
+        url,
+        { headers: { 'Accept': 'application/json', 'User-Agent': 'IndoFleetLogistics/1.0' } },
+        budget,
+        options.signal
+      );
+
+      if (res.ok) {
         const data = await res.json().catch(() => null);
         if (data?.routes?.[0]?.geometry?.coordinates?.length) {
           const result: RouteResult = {
@@ -268,17 +384,17 @@ export async function getRoadRoute(
             durationMins: Math.round(data.routes[0].duration / 60),
             coordinates: data.routes[0].geometry.coordinates as [number, number][]
           };
-          routeCache.set(cacheKey, { result, timestamp: Date.now() });
+          setCacheEntry(routeCache, cacheKey, result, CACHE_TTL_MS);
           return result;
         }
       }
     } catch {
-      // Try next mirror
+      // Try next mirror within remaining budget
     }
   }
 
   const fallback = generateFallbackRoute(pickupCoords, dropCoords);
-  routeCache.set(cacheKey, { result: fallback, timestamp: Date.now() });
+  setCacheEntry(routeCache, cacheKey, fallback, ERROR_CACHE_TTL_MS);
   return fallback;
 }
 

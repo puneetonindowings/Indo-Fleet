@@ -24,14 +24,16 @@ import {
   Navigation,
 } from 'lucide-react';
 
+import { API_BASE_URL } from '../config/api';
+
 interface SosAlertItem {
   id: string;
   pilot_name: string;
   pilot_phone?: string;
   vehicle_id?: string;
-  latitude: number;
-  longitude: number;
-  battery_pct: number;
+  latitude: number | null;
+  longitude: number | null;
+  battery_pct: number | null;
   audio_base64?: string | null;
   has_audio?: boolean;
   notes?: string;
@@ -64,6 +66,7 @@ export const SosAlertsConsole: React.FC<SosAlertsConsoleProps> = ({
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [mapLayer, setMapLayer] = useState<Record<string, 'street' | 'satellite'>>({});
   const [showMap, setShowMap] = useState<Record<string, boolean>>({});
+  const [audioErrorIds, setAudioErrorIds] = useState<Record<string, boolean>>({});
 
   const activeAlerts = alerts.filter((a) => a.status === 'active');
   const resolvedAlerts = alerts.filter((a) => a.status === 'resolved');
@@ -128,6 +131,9 @@ export const SosAlertsConsole: React.FC<SosAlertsConsoleProps> = ({
     if (raw.startsWith('blob:') || raw.startsWith('http')) {
       return raw;
     }
+    if (raw.startsWith('/api/')) {
+      return `${API_BASE_URL}${raw}`;
+    }
     if (raw.startsWith('data:')) {
       if (raw.startsWith('data:application/octet-stream;base64,')) {
         return raw.replace('data:application/octet-stream;base64,', 'data:audio/mp4;base64,');
@@ -156,7 +162,17 @@ export const SosAlertsConsole: React.FC<SosAlertsConsoleProps> = ({
     }
 
     window.speechSynthesis.cancel();
-    const text = `Emergency beacon alert from pilot ${alert.pilot_name}. Vehicle ID: ${alert.vehicle_id || 'UAV SYS'}. Battery level: ${alert.battery_pct} percent. Live coordinates: ${alert.latitude.toFixed(4)} North, ${alert.longitude.toFixed(4)} East. Notes: ${alert.notes || 'Distress beacon activated'}.`;
+    const hasCoords =
+      alert.latitude != null &&
+      alert.longitude != null &&
+      Number.isFinite(Number(alert.latitude)) &&
+      Number.isFinite(Number(alert.longitude)) &&
+      (Number(alert.latitude) !== 0 || Number(alert.longitude) !== 0);
+    const coordsLabel = hasCoords
+      ? `${Number(alert.latitude).toFixed(4)} North, ${Number(alert.longitude).toFixed(4)} East`
+      : 'unavailable — call pilot immediately';
+    const batteryLabel = alert.battery_pct != null ? `${alert.battery_pct} percent` : 'unavailable';
+    const text = `Emergency beacon alert from pilot ${alert.pilot_name}. Vehicle ID: ${alert.vehicle_id || 'UAV SYS'}. Battery level: ${batteryLabel}. Live coordinates: ${coordsLabel}. Notes: ${alert.notes || 'Distress beacon activated'}.`;
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.rate = 1.0;
     utterance.pitch = 1.0;
@@ -316,10 +332,14 @@ export const SosAlertsConsole: React.FC<SosAlertsConsoleProps> = ({
             const currentLayer = mapLayer[alert.id] || 'street';
             const isSpeaking = speakingId === alert.id;
 
-            const mapUrl =
-              currentLayer === 'satellite'
-                ? `https://maps.google.com/maps?q=${alert.latitude},${alert.longitude}&t=k&z=17&output=embed`
-                : `https://maps.google.com/maps?q=${alert.latitude},${alert.longitude}&z=16&output=embed`;
+            const hasValidCoords = alert.latitude != null && alert.longitude != null
+              && Number.isFinite(Number(alert.latitude)) && Number.isFinite(Number(alert.longitude))
+              && (Number(alert.latitude) !== 0 || Number(alert.longitude) !== 0);
+            const mapUrl = hasValidCoords
+              ? (currentLayer === 'satellite'
+                  ? `https://maps.google.com/maps?q=${alert.latitude},${alert.longitude}&t=k&z=17&output=embed`
+                  : `https://maps.google.com/maps?q=${alert.latitude},${alert.longitude}&z=16&output=embed`)
+              : '';
 
             return (
               <div
@@ -385,7 +405,7 @@ export const SosAlertsConsole: React.FC<SosAlertsConsoleProps> = ({
                       <span>{isMapOpen ? 'Hide Map' : 'View Live Map'}</span>
                     </button>
 
-                    {alert.latitude && alert.longitude && (
+                    {hasValidCoords && (
                       <a
                         href={`https://www.google.com/maps?q=${alert.latitude},${alert.longitude}`}
                         target="_blank"
@@ -442,7 +462,7 @@ export const SosAlertsConsole: React.FC<SosAlertsConsoleProps> = ({
                     <p className="text-xs font-black text-slate-900 mt-1">{alert.vehicle_id || 'UAV-SYS'}</p>
                     <p className="text-[11px] font-semibold text-slate-600 mt-0.5 flex items-center gap-1">
                       <Battery className="w-3 h-3 text-emerald-600" />
-                      <span>Battery: {alert.battery_pct}%</span>
+                      <span>Battery: {alert.battery_pct != null ? `${alert.battery_pct}%` : 'N/A'}</span>
                     </p>
                   </div>
 
@@ -451,9 +471,13 @@ export const SosAlertsConsole: React.FC<SosAlertsConsoleProps> = ({
                       <MapPin className="w-3 h-3" /> Live GPS Fix
                     </p>
                     <p className="text-xs font-black text-slate-900 mt-1">
-                      {Number(alert.latitude).toFixed(4)}° N, {Number(alert.longitude).toFixed(4)}° E
+                      {hasValidCoords
+                        ? `${Number(alert.latitude).toFixed(5)}° N, ${Number(alert.longitude).toFixed(5)}° E`
+                        : 'GPS Unavailable'}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">High precision GPS fix</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {hasValidCoords ? 'Live GPS fix captured' : 'Call pilot for exact location'}
+                    </p>
                   </div>
 
                   <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
@@ -461,14 +485,21 @@ export const SosAlertsConsole: React.FC<SosAlertsConsoleProps> = ({
                       <Volume2 className="w-3 h-3" /> Audio / Voice Note
                     </p>
                     <p className="text-xs font-black text-slate-900 mt-1">
-                      {alert.has_audio || alert.audio_base64 ? 'Mic Audio Captured' : 'Ambient Voice Readout Ready'}
+                      {alert.audio_base64 ? 'Mic Audio Captured' : 'No Mic Audio Attached'}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">1-Min Ambient Mic Feed</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {alert.audio_base64 ? 'Recorded SOS microphone feed' : 'Voice readout available'}
+                    </p>
                   </div>
                 </div>
 
 
-                {isMapOpen && alert.latitude && alert.longitude && (
+                {isMapOpen && !hasValidCoords && (
+                  <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-800">
+                    GPS fix unavailable at SOS trigger time — call the pilot directly to confirm exact location.
+                  </div>
+                )}
+                {isMapOpen && hasValidCoords && (
                   <div className="mt-4 rounded-2xl overflow-hidden border border-slate-200 shadow-xs relative bg-slate-900">
                     <div className="h-64 sm:h-72 w-full">
                       <iframe
@@ -532,12 +563,19 @@ export const SosAlertsConsole: React.FC<SosAlertsConsoleProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
-                    {alert.audio_base64 && (
+                    {alert.audio_base64 && !audioErrorIds[alert.id] && (
                       <audio
                         controls
+                        preload="metadata"
                         src={formatAudioUri(alert.audio_base64)}
+                        onError={() => setAudioErrorIds((prev) => ({ ...prev, [alert.id]: true }))}
                         className="w-full sm:w-56 h-8 accent-[#5a00b8]"
                       />
+                    )}
+                    {alert.audio_base64 && audioErrorIds[alert.id] && (
+                      <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                        Audio clip unavailable in this browser
+                      </span>
                     )}
                     <button
                       onClick={() => handlePlayVoiceDispatch(alert)}

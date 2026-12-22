@@ -299,8 +299,8 @@ function toOrder(order: JsonRecord) {
   delete existingDeliveryData.delivery_data;
 
   const mergedMetadata = {
-    ...existingDeliveryData,
-    ...metadata
+    ...metadata,
+    ...existingDeliveryData
   };
   delete mergedMetadata.delivery_data;
 
@@ -553,6 +553,7 @@ class InMemoryCache {
 export const memoryCache = new InMemoryCache();
 
 let inFlightOrdersPromise: Promise<JsonRecord[]> | null = null;
+let inFlightActiveOrdersPromise: Promise<JsonRecord[]> | null = null;
 let lastKnownOrders: JsonRecord[] = [];
 
 export const deliveryStore = {
@@ -657,7 +658,7 @@ export const deliveryStore = {
     return Boolean(data);
   },
 
-  async getOrders(limitCount: number = 100) {
+  async getOrders(limitCount: number = 500) {
     const cached = memoryCache.get<JsonRecord[]>('orders:all');
     if (cached && Array.isArray(cached) && cached.length > 0) return cached;
 
@@ -669,21 +670,31 @@ export const deliveryStore = {
       try {
         let rawData: any[] = [];
         try {
-          const { data, error } = await db()
-            .from('delivery_orders')
-            .select('*')
-            .order('created_at', { ascending: false })
-            .limit(Math.min(limitCount, 100));
+          const targetLimit = Math.max(1, Math.min(Number(limitCount) || 500, 2000));
+          const pageSize = Math.min(targetLimit, 500);
+          let from = 0;
+          while (rawData.length < targetLimit) {
+            const to = Math.min(from + pageSize - 1, targetLimit - 1);
+            const { data, error } = await db()
+              .from('delivery_orders')
+              .select('*')
+              .order('created_at', { ascending: false })
+              .range(from, to);
 
-          if (error) {
-            console.warn('[supabase] list delivery orders warning:', error.message);
-            if (lastKnownOrders.length > 0) {
-              return lastKnownOrders;
+            if (error) {
+              console.warn('[supabase] list delivery orders warning:', error.message);
+              if (rawData.length > 0) break;
+              if (lastKnownOrders.length > 0) {
+                return lastKnownOrders;
+              }
+              const retry = await db().from('delivery_orders').select('*').order('created_at', { ascending: false }).limit(25);
+              rawData = retry.data || [];
+              break;
             }
-            const retry = await db().from('delivery_orders').select('*').order('created_at', { ascending: false }).limit(25);
-            rawData = retry.data || [];
-          } else {
-            rawData = data || [];
+            const rows = data || [];
+            rawData.push(...rows);
+            if (rows.length < pageSize) break;
+            from += pageSize;
           }
         } catch (dbErr: any) {
           console.warn('[supabase] list delivery orders exception:', dbErr.message);
@@ -694,12 +705,20 @@ export const deliveryStore = {
         const orders = rawData.map(fromOrder);
 
         try {
-          const { data: insList } = await db()
-            .from('inspections')
-            .select('inspection_id,delivery_id,drone_id,stage,inspection_type,overall_inspection')
-            .order('inspected_at', { ascending: false })
-            .limit(100);
-          if (Array.isArray(insList) && insList.length > 0) {
+          const orderIds = orders.map((o) => o.id).filter(Boolean);
+          const insList: any[] = [];
+          for (let i = 0; i < orderIds.length; i += 200) {
+            const chunk = orderIds.slice(i, i + 200);
+            const { data: chunkIns } = await db()
+              .from('inspections')
+              .select('inspection_id,delivery_id,drone_id,stage,inspection_type,overall_inspection')
+              .in('delivery_id', chunk)
+              .order('inspected_at', { ascending: false });
+            if (Array.isArray(chunkIns) && chunkIns.length > 0) {
+              insList.push(...chunkIns);
+            }
+          }
+          if (insList.length > 0) {
             const byOrd = new Map<string, any[]>();
             for (const ins of insList) {
               if (!ins.delivery_id) continue;
@@ -745,7 +764,7 @@ export const deliveryStore = {
 
     return inFlightOrdersPromise;
   },
-  async findOrderById(id: string) {
+  async findOrderById(id: string, includeInspections = true) {
     if (!id || typeof id !== 'string') return undefined;
     const cleanId = id.trim().replace(/[^a-zA-Z0-9_-]/g, '');
     if (!cleanId) return undefined;
@@ -769,7 +788,7 @@ export const deliveryStore = {
       }
     }
 
-    if (resolvedOrder) {
+    if (resolvedOrder && includeInspections) {
       try {
         const { data: insList } = await db().from('inspections')
           .select('inspection_id,delivery_id,drone_id,stage,inspection_type,overall_inspection')
@@ -799,32 +818,76 @@ export const deliveryStore = {
 
     return resolvedOrder;
   },
+  async getActiveOrders(limitCount: number = 500) {
+    const cached = memoryCache.get<JsonRecord[]>('orders:active');
+    if (cached && Array.isArray(cached)) return cached;
+    if (inFlightActiveOrdersPromise) return inFlightActiveOrdersPromise;
+
+    inFlightActiveOrdersPromise = (async () => {
+      try {
+        const { data, error } = await db()
+          .from('delivery_orders')
+          .select('*')
+          .in('status', ['assigned', 'in-flight', 'in-transit', 'taking-off', 'approaching', 'out-for-delivery'])
+          .order('updated_at', { ascending: false })
+          .limit(Math.min(Math.max(1, limitCount), 500));
+        fail('list active delivery orders', error);
+        const orders = (data || []).map(fromOrder);
+        memoryCache.set('orders:active', orders, 3_000);
+        return orders;
+      } finally {
+        inFlightActiveOrdersPromise = null;
+      }
+    })();
+
+    return inFlightActiveOrdersPromise;
+  },
   async addOrder(order: JsonRecord) {
     const { data, error } = await db().from('delivery_orders').insert(toOrder(order)).select('*').single();
     fail('create delivery order', error);
     memoryCache.deletePattern('orders:');
     return fromOrder(data);
   },
-  async updateOrder(id: string, updates: JsonRecord) {
-    const existing = await this.findOrderById(id);
+  async updateOrder(
+    id: string,
+    updates: JsonRecord,
+    existingOrder?: JsonRecord,
+    invalidateOrderCaches = true,
+    expectedUpdatedAt?: string | null
+  ) {
+    const existing = existingOrder || await this.findOrderById(id);
     if (!existing) return null;
+    let nextUpdatedAt = updates.updated_at || new Date().toISOString();
+    if (expectedUpdatedAt && !updates.updated_at && nextUpdatedAt === expectedUpdatedAt) {
+      nextUpdatedAt = new Date(Date.now() + 1).toISOString();
+    }
     const payload = toOrder({
       ...existing,
       ...updates,
       id: existing.id,
-      updated_at: updates.updated_at || new Date().toISOString()
+      updated_at: nextUpdatedAt
     });
-    let { data, error } = await db().from('delivery_orders').update(payload).eq('id', existing.id).select('*').maybeSingle();
+    const applyExpectedUpdatedAt = (query: any) => {
+      if (expectedUpdatedAt === undefined) return query;
+      return expectedUpdatedAt === null
+        ? query.is('updated_at', null)
+        : query.eq('updated_at', expectedUpdatedAt);
+    };
+    let { data, error } = await applyExpectedUpdatedAt(
+      db().from('delivery_orders').update(payload).eq('id', existing.id)
+    ).select('*').maybeSingle();
     if (error && (String(error.message).includes('timeout') || String(error.message).includes('statement timeout'))) {
       console.warn('[supabase] updateOrder timeout with select(*), retrying with light select...');
-      const retry = await db().from('delivery_orders').update(payload).eq('id', existing.id).select('id,status,updated_at').maybeSingle();
+      const retry = await applyExpectedUpdatedAt(
+        db().from('delivery_orders').update(payload).eq('id', existing.id)
+      ).select('id,status,updated_at').maybeSingle();
       if (!retry.error) {
         error = null;
-        data = { ...payload, ...(retry.data || {}) };
+        data = retry.data ? { ...payload, ...retry.data } : null;
       }
     }
     fail('update delivery order', error);
-    memoryCache.deletePattern('orders:');
+    if (data && invalidateOrderCaches) memoryCache.deletePattern('orders:');
     return data ? fromOrder(data) : null;
   },
   async deleteOrder(id: string) {
@@ -924,9 +987,23 @@ export const deliveryStore = {
   async getFleet() {
     const cached = memoryCache.get<JsonRecord[]>('fleet:all');
     if (cached) return cached;
-    const { data, error } = await db().from('drone_fleet').select('*').order('model_name');
-    fail('list drone fleet', error);
-    const fleet = (data || []).map(fromDrone);
+    const allRows: any[] = [];
+    const pageSize = 1000;
+    let from = 0;
+    while (true) {
+      const { data, error } = await db()
+        .from('drone_fleet')
+        .select('*')
+        .order('model_name')
+        .order('id')
+        .range(from, from + pageSize - 1);
+      fail('list drone fleet', error);
+      const rows = data || [];
+      allRows.push(...rows);
+      if (rows.length < pageSize) break;
+      from += pageSize;
+    }
+    const fleet = allRows.map(fromDrone);
     return memoryCache.set('fleet:all', fleet, 30_000);
   },
   async saveFleet(fleet: JsonRecord[]) {
@@ -943,6 +1020,22 @@ export const deliveryStore = {
     fail('update drone', error);
     memoryCache.deletePattern('fleet:');
     return data ? fromDrone(data) : null;
+  },
+  async batchUpdateDrones(ids: string[], updates: JsonRecord) {
+    const uniqueIds = Array.from(new Set(ids.map((id) => String(id || '').trim()).filter(Boolean)));
+    if (!uniqueIds.length) return 0;
+    const existingRows: any[] = [];
+    for (let i = 0; i < uniqueIds.length; i += 200) {
+      const chunk = uniqueIds.slice(i, i + 200);
+      const { data, error } = await db().from('drone_fleet').select('*').in('id', chunk);
+      fail('batch find drones', error);
+      if (Array.isArray(data)) existingRows.push(...data);
+    }
+    if (!existingRows.length) return 0;
+    const payload = existingRows.map((row) => toDrone({ ...fromDrone(row), ...updates, id: row.id }));
+    await insertInBatches('drone_fleet', payload, 'upsert');
+    memoryCache.deletePattern('fleet:');
+    return existingRows.length;
   },
   async addDrone(drone: JsonRecord) {
     const { data, error } = await db().from('drone_fleet').insert(toDrone(drone)).select('*').single();
@@ -1560,5 +1653,172 @@ export const deliveryStore = {
         maintenanceRequired: depotChecks.filter(i => i.overall_inspection !== 'PASSED').length
       }
     };
+  },
+
+  async listTripsByOrder(orderId: string) {
+    const { data, error } = await db()
+      .from('delivery_trips')
+      .select('*')
+      .eq('order_id', orderId)
+      .order('trip_number', { ascending: true });
+    if (error) {
+      if (isMissingTripsTableError(error)) return [];
+      fail('list delivery trips by order', error);
+    }
+    return (data || []).map(fromTrip);
+  },
+
+  async listTripsByDriver(driverId: string) {
+    const { data, error } = await db()
+      .from('delivery_trips')
+      .select('*')
+      .eq('assigned_driver_id', driverId)
+      .order('updated_at', { ascending: false })
+      .limit(100);
+    if (error) {
+      if (isMissingTripsTableError(error)) return [];
+      fail('list delivery trips by driver', error);
+    }
+    return (data || []).map(fromTrip);
+  },
+
+  async listActiveTripsLive() {
+    const cached = memoryCache.get<JsonRecord[]>('trips:active:live');
+    if (cached) return cached;
+    const { data, error } = await db()
+      .from('delivery_trips')
+      .select('id,order_id,trip_number,assigned_driver_id,assigned_driver_name,assigned_driver_phone,vehicle_id,is_team_lead,serial_range_label,status,drone_ids,inspected_drone_ids,hub_inspected_drone_ids,latitude,longitude,altitude_m,speed_kmh,heading_deg,accuracy_m,battery_pct,last_location_captured_at,last_location_updated_at,location_is_live,updated_at')
+      .in('status', ['assigned', 'in-transit', 'delayed', 'arrived'])
+      .order('updated_at', { ascending: false })
+      .limit(200);
+    if (error) {
+      if (isMissingTripsTableError(error)) return [];
+      fail('list active delivery trips', error);
+    }
+    const rows = (data || []).map((row: JsonRecord) => ({
+      id: row.id,
+      order_id: row.order_id,
+      trip_number: row.trip_number,
+      assigned_driver_id: row.assigned_driver_id,
+      assigned_driver_name: row.assigned_driver_name || '',
+      assigned_driver_phone: row.assigned_driver_phone || '',
+      vehicle_id: row.vehicle_id || '',
+      is_team_lead: Boolean(row.is_team_lead),
+      serial_range_label: row.serial_range_label || '',
+      status: row.status,
+      drone_count: Array.isArray(row.drone_ids) ? row.drone_ids.length : 0,
+      inspected_count: Array.isArray(row.inspected_drone_ids) ? row.inspected_drone_ids.length : 0,
+      hub_inspected_count: Array.isArray(row.hub_inspected_drone_ids) ? row.hub_inspected_drone_ids.length : 0,
+      latitude: row.latitude ?? null,
+      longitude: row.longitude ?? null,
+      altitude_m: row.altitude_m ?? null,
+      speed_kmh: row.speed_kmh ?? 0,
+      heading_deg: row.heading_deg ?? 0,
+      accuracy_m: row.accuracy_m ?? null,
+      battery_pct: row.battery_pct ?? null,
+      last_location_captured_at: row.last_location_captured_at || null,
+      last_location_updated_at: row.last_location_updated_at || null,
+      location_is_live: Boolean(row.location_is_live),
+      updated_at: row.updated_at || null
+    }));
+    return memoryCache.set('trips:active:live', rows, 2_000);
+  },
+
+  async findTripById(tripId: string) {
+    const { data, error } = await db()
+      .from('delivery_trips')
+      .select('*')
+      .eq('id', tripId)
+      .maybeSingle();
+    fail('find delivery trip', error);
+    return data ? fromTrip(data) : null;
+  },
+
+  async replaceOrderTrips(orderId: string, trips: JsonRecord[]) {
+    const { error: delError } = await db().from('delivery_trips').delete().eq('order_id', orderId);
+    fail('clear existing delivery trips', delError);
+    if (!trips.length) {
+      memoryCache.deletePattern('trips:');
+      return [];
+    }
+    const { data, error } = await db().from('delivery_trips').insert(trips).select('*');
+    fail('insert delivery trips', error);
+    memoryCache.deletePattern('trips:');
+    return (data || []).map(fromTrip);
+  },
+
+  async updateTrip(tripId: string, updates: JsonRecord, expectedUpdatedAt?: string | null) {
+    const existing = await this.findTripById(tripId);
+    if (!existing) return null;
+    const { trip_data: incomingTripData, ...topUpdates } = updates;
+    const mergedTripData = {
+      ...(existing.trip_data || {}),
+      ...(typeof incomingTripData === 'object' && incomingTripData !== null ? incomingTripData : {})
+    };
+    const payload: JsonRecord = {
+      ...topUpdates,
+      trip_data: mergedTripData,
+      updated_at: topUpdates.updated_at || new Date().toISOString()
+    };
+    let query = db().from('delivery_trips').update(payload).eq('id', tripId);
+    if (expectedUpdatedAt !== undefined) {
+      query = expectedUpdatedAt === null
+        ? query.is('updated_at', null)
+        : query.eq('updated_at', expectedUpdatedAt);
+    }
+    const { data, error } = await query.select('*').maybeSingle();
+    fail('update delivery trip', error);
+    memoryCache.deletePattern('trips:');
+    return data ? fromTrip(data) : null;
+  },
+
+  async atomicUpdateTripLocation(params: {
+    tripId: string;
+    driverId: string;
+    lat: number;
+    lng: number;
+    altitudeM: number;
+    speedKmh: number;
+    headingDeg: number;
+    accuracyM: number;
+    batteryPct: number;
+    capturedAt: string;
+  }) {
+    const { data, error } = await db().rpc('update_trip_live_location', {
+      p_trip_id: params.tripId,
+      p_driver_id: params.driverId,
+      p_lat: params.lat,
+      p_lng: params.lng,
+      p_altitude_m: params.altitudeM,
+      p_speed_kmh: params.speedKmh,
+      p_heading_deg: params.headingDeg,
+      p_accuracy_m: params.accuracyM,
+      p_battery_pct: params.batteryPct,
+      p_captured_at: params.capturedAt
+    });
+    fail('atomic update trip live location', error);
+    memoryCache.deletePattern('trips:');
+    if (data?.trip) {
+      return { ...data, trip: fromTrip(data.trip) };
+    }
+    return data || { outcome: 'error' };
   }
 };
+
+export function isMissingTripsTableError(error: any): boolean {
+  const msg = String(error?.message || error || '').toLowerCase();
+  return msg.includes('delivery_trips') && (msg.includes('does not exist') || msg.includes('schema cache') || msg.includes('could not find'));
+}
+
+function fromTrip(row: JsonRecord): JsonRecord {
+  const data = typeof row.trip_data === 'object' && row.trip_data !== null ? row.trip_data : {};
+  return {
+    ...row,
+    trip_data: data,
+    drone_ids: Array.isArray(row.drone_ids) ? row.drone_ids : [],
+    inspected_drone_ids: Array.isArray(row.inspected_drone_ids) ? row.inspected_drone_ids : [],
+    hub_inspected_drone_ids: Array.isArray(row.hub_inspected_drone_ids) ? row.hub_inspected_drone_ids : [],
+    is_team_lead: Boolean(row.is_team_lead),
+    location_is_live: Boolean(row.location_is_live)
+  };
+}

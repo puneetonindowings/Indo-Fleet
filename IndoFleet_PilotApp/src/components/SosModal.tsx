@@ -51,6 +51,10 @@ export const SosModal: React.FC<SosModalProps> = ({
   const [isRecording, setIsRecording] = useState<boolean>(true);
   const [isDispatched, setIsDispatched] = useState<boolean>(false);
   const [sending, setSending] = useState<boolean>(false);
+  const [dispatchedInfo, setDispatchedInfo] = useState<{
+    coords: { latitude: number; longitude: number } | null;
+    hasAudio: boolean;
+  } | null>(null);
   const [waveHeights, setWaveHeights] = useState<number[]>([
     18, 28, 42, 24, 36, 48, 30, 52, 34, 46, 26, 40, 22, 32, 16,
   ]);
@@ -60,6 +64,8 @@ export const SosModal: React.FC<SosModalProps> = ({
   const timerRef = useRef<any>(null);
   const mediaRecorderRef = useRef<any>(null);
   const audioChunksRef = useRef<any[]>([]);
+  const dispatchingRef = useRef<boolean>(false);
+  const handleAutoDispatchRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     if (visible) {
@@ -67,6 +73,8 @@ export const SosModal: React.FC<SosModalProps> = ({
       setIsRecording(true);
       setIsDispatched(false);
       setSending(false);
+      setDispatchedInfo(null);
+      dispatchingRef.current = false;
       startAudioRecording();
 
       if (timerRef.current) clearInterval(timerRef.current);
@@ -74,7 +82,7 @@ export const SosModal: React.FC<SosModalProps> = ({
         setSecondsRemaining((prev) => {
           if (prev <= 1) {
             clearInterval(timerRef.current!);
-            handleAutoDispatch();
+            handleAutoDispatchRef.current();
             return 0;
           }
           return prev - 1;
@@ -170,6 +178,8 @@ export const SosModal: React.FC<SosModalProps> = ({
   };
 
   const handleAutoDispatch = async () => {
+    if (dispatchingRef.current) return;
+    dispatchingRef.current = true;
     setIsRecording(false);
     setSending(true);
 
@@ -291,7 +301,10 @@ export const SosModal: React.FC<SosModalProps> = ({
           } catch {}
 
           try {
-            const cur = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+            const cur = await Promise.race([
+              Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
+            ]);
             if (cur?.coords) {
               realCoords = { latitude: cur.coords.latitude, longitude: cur.coords.longitude };
             }
@@ -302,25 +315,40 @@ export const SosModal: React.FC<SosModalProps> = ({
       console.log('Live GPS fetch notice:', gErr);
     }
 
+    const finalCoords =
+      realCoords &&
+      Number.isFinite(realCoords.latitude) &&
+      Number.isFinite(realCoords.longitude) &&
+      (realCoords.latitude !== 0 || realCoords.longitude !== 0)
+        ? realCoords
+        : null;
+    const finalBattery =
+      realBattery != null && Number.isFinite(realBattery) && realBattery >= 0 && realBattery <= 100
+        ? realBattery
+        : undefined;
+
     try {
       await triggerSosEmergency({
         pilot_name: pilotName,
         pilot_phone: pilotPhone,
         vehicle_id: vehicleId,
-        latitude: realCoords?.latitude || currentCoords?.latitude || 0,
-        longitude: realCoords?.longitude || currentCoords?.longitude || 0,
-        battery_pct: realBattery != null && realBattery > 0 ? realBattery : (batteryPct || 80),
+        latitude: finalCoords?.latitude,
+        longitude: finalCoords?.longitude,
+        battery_pct: finalBattery,
         audio_base64: audioBase64,
         notes: `EMERGENCY ALERT: SOS beacon triggered automatically by ${pilotName}`,
       });
 
+      setDispatchedInfo({ coords: finalCoords, hasAudio: Boolean(audioBase64) });
       setIsDispatched(true);
     } catch (err: any) {
+      dispatchingRef.current = false;
       Alert.alert('Transmission Error', err.message || 'Could not send SOS beacon.');
     } finally {
       setSending(false);
     }
   };
+  handleAutoDispatchRef.current = handleAutoDispatch;
 
   const handleManualSendNow = () => {
     if (timerRef.current) clearInterval(timerRef.current);
@@ -375,19 +403,23 @@ export const SosModal: React.FC<SosModalProps> = ({
                 <View style={styles.summaryRow}>
                   <MapPin size={16} color="#059669" />
                   <Text style={styles.summaryVal}>
-                    {currentCoords
-                      ? `${currentCoords.latitude.toFixed(6)}, ${currentCoords.longitude.toFixed(6)}`
-                      : 'GPS Coordinates Logged'}
+                    {dispatchedInfo?.coords
+                      ? `${dispatchedInfo.coords.latitude.toFixed(6)}, ${dispatchedInfo.coords.longitude.toFixed(6)}`
+                      : 'GPS unavailable — please share your location by call'}
                   </Text>
                 </View>
                 <View style={styles.summaryRow}>
                   <Volume2 size={16} color="#059669" />
-                  <Text style={styles.summaryVal}>1-Min Ambient Microphone Buffer Attached</Text>
+                  <Text style={styles.summaryVal}>
+                    {dispatchedInfo?.hasAudio
+                      ? 'Ambient Microphone Audio Attached'
+                      : 'No mic audio captured (check mic permission)'}
+                  </Text>
                 </View>
                 <View style={styles.summaryRow}>
                   <Radio size={16} color="#059669" />
                   <Text style={styles.summaryVal}>
-                    Pilot: {pilotName} · Vehicle: {vehicleId || 'IND-DL-772'}
+                    Pilot: {pilotName} · Vehicle: {vehicleId || 'N/A'}
                   </Text>
                 </View>
               </View>
@@ -495,12 +527,12 @@ export const SosModal: React.FC<SosModalProps> = ({
                   <View style={styles.telemetryMiniDivider} />
                   <View style={styles.telemetryMiniItem}>
                     <Text style={styles.telemetryMiniLabel}>VEHICLE</Text>
-                    <Text style={styles.telemetryMiniVal} numberOfLines={1} ellipsizeMode="tail">{vehicleId || 'IND-DL-772'}</Text>
+                    <Text style={styles.telemetryMiniVal} numberOfLines={1} ellipsizeMode="tail">{vehicleId || 'N/A'}</Text>
                   </View>
                   <View style={styles.telemetryMiniDivider} />
                   <View style={styles.telemetryMiniItem}>
                     <Text style={styles.telemetryMiniLabel}>BATTERY</Text>
-                    <Text style={styles.telemetryMiniVal} numberOfLines={1}>{batteryPct || 85}%</Text>
+                    <Text style={styles.telemetryMiniVal} numberOfLines={1}>{batteryPct != null ? `${batteryPct}%` : 'N/A'}</Text>
                   </View>
                 </View>
               </View>

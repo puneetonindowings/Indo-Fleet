@@ -23,7 +23,7 @@ import {
   RotateCcw,
   Package,
 } from 'lucide-react-native';
-import { DeliveryOrder } from '../types';
+import { DeliveryOrder, DeliveryTrip } from '../types';
 
 interface SortieDronesScreenProps {
   order: DeliveryOrder | null;
@@ -34,6 +34,10 @@ interface SortieDronesScreenProps {
   onReinspectDrone?: (droneId: string, slotIndex: number) => void;
   onCompleteHandover: (order: DeliveryOrder) => void;
   onAcceptOrder?: (order: DeliveryOrder) => void;
+  isTeamLead?: boolean;
+  onSplitOrder?: (order: DeliveryOrder) => void;
+  onViewTeamTrips?: (order: DeliveryOrder) => void;
+  activeTrip?: DeliveryTrip | null;
 }
 
 export const SortieDronesScreen: React.FC<SortieDronesScreenProps> = ({
@@ -45,6 +49,10 @@ export const SortieDronesScreen: React.FC<SortieDronesScreenProps> = ({
   onReinspectDrone,
   onCompleteHandover,
   onAcceptOrder,
+  isTeamLead = false,
+  onSplitOrder,
+  onViewTeamTrips,
+  activeTrip = null,
 }) => {
   if (!order) {
     return (
@@ -59,7 +67,7 @@ export const SortieDronesScreen: React.FC<SortieDronesScreenProps> = ({
 
   const cleanOrderNumber = order.order_number || order.id.slice(0, 8).toUpperCase();
 
-  const totalDroneCount = Math.max(
+  const totalDroneCount = activeTrip && Array.isArray(activeTrip.drone_ids) && activeTrip.drone_ids.length > 0 ? activeTrip.drone_ids.length : Math.max(
     order.units_count || 1,
     (order.reserved_inventory_ids || []).length,
     (order.items || []).length,
@@ -71,7 +79,7 @@ export const SortieDronesScreen: React.FC<SortieDronesScreenProps> = ({
   const inspectedList = Array.from(
     new Set([
       ...inspectedDroneIds,
-      ...(isHubStage ? (order.hub_inspected_drone_ids || []) : (order.inspected_drone_ids || []))
+      ...(activeTrip ? (isHubStage ? (activeTrip.hub_inspected_drone_ids || []) : (activeTrip.inspected_drone_ids || [])) : (isHubStage ? (order.hub_inspected_drone_ids || []) : (order.inspected_drone_ids || [])))
     ])
   );
 
@@ -195,6 +203,74 @@ export const SortieDronesScreen: React.FC<SortieDronesScreenProps> = ({
         </View>
 
 
+        {activeTrip ? (
+          <View
+            style={{
+              marginBottom: 12,
+              paddingVertical: 9,
+              paddingHorizontal: 12,
+              borderRadius: 12,
+              backgroundColor: '#EEF2FF',
+              borderWidth: 1,
+              borderColor: '#C7D2FE',
+            }}
+          >
+            <Text style={{ fontSize: 12, fontWeight: '800', color: '#3730A3' }}>
+              Scoped to Trip #{activeTrip.trip_number} · {activeTrip.drone_ids.length} unit(s)
+              {activeTrip.serial_range_label ? ` (${activeTrip.serial_range_label})` : ''}
+            </Text>
+          </View>
+        ) : null}
+        {isTeamLead && onSplitOrder ? (
+          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
+            <TouchableOpacity
+              style={{
+                flex: 1,
+                paddingVertical: 11,
+                paddingHorizontal: 12,
+                borderRadius: 12,
+                backgroundColor: '#F5F3FF',
+                borderWidth: 1,
+                borderColor: '#C4B5FD',
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+              }}
+              onPress={() => onSplitOrder(order)}
+              activeOpacity={0.8}
+            >
+              <Truck size={15} color="#3B0080" />
+              <Text style={{ fontSize: 12, fontWeight: '800', color: '#3B0080' }}>
+                Split to Team (TL)
+              </Text>
+            </TouchableOpacity>
+            {onViewTeamTrips ? (
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  paddingVertical: 11,
+                  paddingHorizontal: 12,
+                  borderRadius: 12,
+                  backgroundColor: '#FFFFFF',
+                  borderWidth: 1,
+                  borderColor: '#CBD5E1',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+                onPress={() => onViewTeamTrips(order)}
+                activeOpacity={0.8}
+              >
+                <ShieldCheck size={15} color="#334155" />
+                <Text style={{ fontSize: 12, fontWeight: '800', color: '#334155' }}>
+                  Team Status
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
         <View style={styles.sectionHeader}>
           <ShieldCheck size={18} color="#4F46E5" />
           <Text style={styles.sectionTitle}>

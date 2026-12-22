@@ -10,25 +10,28 @@ import {
 
 const router = Router();
 
-router.post('/register-token', (req: Request, res: Response) => {
+router.post('/register-token', authenticateToken, (req: AuthenticatedRequest, res: Response) => {
   const { userId, token, role } = req.body;
   if (!token) {
     res.status(400).json({ error: 'Device token is required' });
     return;
   }
+  const effectiveUserId = req.user?.role === 'admin' && userId ? userId : req.user!.id;
+  const effectiveRole = req.user?.role === 'admin' && role ? role : req.user!.role;
 
-  registerDeviceToken(userId || 'anonymous', token, role);
+  registerDeviceToken(effectiveUserId, token, effectiveRole);
   res.json({ success: true, message: 'Device push notification token registered successfully' });
 });
 
-router.post('/unregister-token', (req: Request, res: Response) => {
+router.post('/unregister-token', authenticateToken, (req: AuthenticatedRequest, res: Response) => {
   const { userId, token } = req.body;
   if (!token) {
     res.status(400).json({ error: 'Device token is required' });
     return;
   }
+  const effectiveUserId = req.user?.role === 'admin' && userId ? userId : req.user!.id;
 
-  unregisterDeviceToken(userId || 'anonymous', token);
+  unregisterDeviceToken(effectiveUserId, token);
   res.json({ success: true, message: 'Device token unregistered successfully' });
 });
 
