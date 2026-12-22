@@ -53,7 +53,7 @@ interface InspectionScreenProps {
   tripId?: string | null;
   inspectedDroneId?: string;
   inspectedDroneIds?: string[];
-  stage?: 'hub_pickup' | 'customer_delivery';
+  stage?: 'depot_dispatch' | 'hub_pickup' | 'customer_delivery';
   pilotUser: UserProfile | null;
   currentCoords?: { latitude: number; longitude: number } | null;
   telemetry?: TelemetryStats;
@@ -81,6 +81,7 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
   onBack,
   onSuccess,
 }) => {
+  const isDepot = stage === 'depot_dispatch';
   const isHub = stage === 'hub_pickup';
   const rawDroneId = (inspectedDroneId || order?.assigned_drone_id || order?.drone_id || '').trim();
   const cleanDroneSerial = rawDroneId && !rawDroneId.includes('@') ? rawDroneId : '';
@@ -669,9 +670,9 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
       const res = await submitPostDeliveryInspection({
         drone_id: targetDrone,
         delivery_id: order?.id,
-        ...(tripId ? { trip_id: tripId } : {}),
-        stage: isHub ? 'hub_pickup' : 'customer_delivery',
-        inspection_type: isHub ? 'HUB_PRE_FLIGHT_CHECK' : 'DELIVERY_PERSON_CHECK',
+        ...(!isDepot && tripId ? { trip_id: tripId } : {}),
+        stage: isDepot ? 'depot_dispatch' : isHub ? 'hub_pickup' : 'customer_delivery',
+        inspection_type: isDepot ? 'DEPOT_MAINTENANCE' : isHub ? 'HUB_PRE_FLIGHT_CHECK' : 'DELIVERY_PERSON_CHECK',
         cargo_bay_condition: hasAnyDefect ? 'JAMMED_DEFECT' : 'CLEAN_RELEASE',
         landing_surface: hasAnyDefect ? 'IMPACT_COLLISION' : 'SAFE_FLAT',
         propeller_debris_check: hasAnyDefect ? 'BLADE_DEFECT' : 'SPINS_FREE_NO_DEBRIS',
@@ -709,12 +710,26 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
       if (!isFinalDrone) {
         const remaining = totalDronesCount - (prevInspectedList.length + 1);
         Alert.alert(
-          isHub ? 'Hub Airframe Certified' : 'Airframe Inspection Certified',
-          `Drone "${targetDrone}" ${isHub ? 'Hub verification' : 'inspection'} submitted successfully.\n\n${remaining} more drone(s) remaining for Order #${cleanOrderNumber}. Please scan and inspect the next drone.`,
+          isDepot ? 'Depot QC Certified' : isHub ? 'Hub Airframe Certified' : 'Airframe Inspection Certified',
+          `Drone "${targetDrone}" ${isDepot ? 'Depot QC' : isHub ? 'Hub verification' : 'inspection'} submitted successfully.\n\n${remaining} more drone(s) remaining for Order #${cleanOrderNumber}. Please scan and inspect the next drone.`,
           [
             {
               text: 'Scan Next Drone',
               onPress: () => onSuccess(targetDrone, false, inspectionId),
+            },
+          ]
+        );
+        return;
+      }
+
+      if (isDepot) {
+        Alert.alert(
+          'Depot QC Completed',
+          `All ${totalDronesCount} drone(s) for Order #${cleanOrderNumber} passed Depot QC.\nDispatcher can now assign this order from the Web Dashboard.`,
+          [
+            {
+              text: 'Done',
+              onPress: () => onSuccess(targetDrone, true, inspectionId),
             },
           ]
         );

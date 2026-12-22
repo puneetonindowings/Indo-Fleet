@@ -59,6 +59,7 @@ export interface DeliveryOrder {
   assigned_drone_ids?: string[];
   drones?: string[];
   hub_inspected_drone_ids?: string[];
+  depot_inspected_drone_ids?: string[];
   inspected_drone_ids?: string[];
   cancellation_reason?: string;
   cancelled_at?: string;

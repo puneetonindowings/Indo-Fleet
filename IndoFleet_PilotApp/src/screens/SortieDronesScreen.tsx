@@ -28,7 +28,7 @@ import { DeliveryOrder, DeliveryTrip } from '../types';
 interface SortieDronesScreenProps {
   order: DeliveryOrder | null;
   inspectedDroneIds: string[];
-  stage?: 'hub_pickup' | 'customer_delivery';
+  stage?: 'depot_dispatch' | 'hub_pickup' | 'customer_delivery';
   onBack: () => void;
   onScanDrone: (slotIndex: number) => void;
   onReinspectDrone?: (droneId: string, slotIndex: number) => void;
@@ -74,12 +74,13 @@ export const SortieDronesScreen: React.FC<SortieDronesScreenProps> = ({
     1
   );
 
+  const isDepotStage = stage === 'depot_dispatch';
   const isHubStage = stage === 'hub_pickup';
 
   const inspectedList = Array.from(
     new Set([
       ...inspectedDroneIds,
-      ...(activeTrip ? (isHubStage ? (activeTrip.hub_inspected_drone_ids || []) : (activeTrip.inspected_drone_ids || [])) : (isHubStage ? (order.hub_inspected_drone_ids || []) : (order.inspected_drone_ids || [])))
+      ...(isDepotStage ? (order.depot_inspected_drone_ids || []) : activeTrip ? (isHubStage ? (activeTrip.hub_inspected_drone_ids || []) : (activeTrip.inspected_drone_ids || [])) : (isHubStage ? (order.hub_inspected_drone_ids || []) : (order.inspected_drone_ids || [])))
     ])
   );
 
@@ -184,7 +185,7 @@ export const SortieDronesScreen: React.FC<SortieDronesScreenProps> = ({
           <View style={styles.progressContainer}>
             <View style={styles.progressLabelRow}>
               <Text style={styles.progressLabel}>
-                {isHubStage ? 'Hub Airframe Verification' : 'Delivery Readiness'}
+                {isDepotStage ? 'Depot Pre-Dispatch QC' : isHubStage ? 'Hub Airframe Verification' : 'Delivery Readiness'}
               </Text>
               <Text style={styles.progressValue}>
                 {verifiedCount} of {totalDroneCount} inspected ({progressPct}%)
@@ -221,7 +222,7 @@ export const SortieDronesScreen: React.FC<SortieDronesScreenProps> = ({
             </Text>
           </View>
         ) : null}
-        {isTeamLead && onSplitOrder ? (
+        {!isDepotStage && isTeamLead && onSplitOrder ? (
           <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
             <TouchableOpacity
               style={{
@@ -400,7 +401,7 @@ export const SortieDronesScreen: React.FC<SortieDronesScreenProps> = ({
               <CheckCircle size={22} color="#059669" />
               <View style={{ flex: 1, marginLeft: 10 }}>
                 <Text style={styles.allCompleteTitle}>
-                  {isHubStage ? 'Hub Airframe Verification Completed' : 'Sortie Airframes Verified'}
+                  {isDepotStage ? 'Depot QC Completed' : isHubStage ? 'Hub Airframe Verification Completed' : 'Sortie Airframes Verified'}
                 </Text>
                 <Text style={styles.allCompleteSub}>
                   {isHubStage
@@ -410,7 +411,17 @@ export const SortieDronesScreen: React.FC<SortieDronesScreenProps> = ({
               </View>
             </View>
 
-            {isHubStage ? (
+            {isDepotStage ? (
+              <TouchableOpacity
+                style={styles.completeHandoverBtn}
+                onPress={onBack}
+                activeOpacity={0.88}
+              >
+                <ShieldCheck size={18} color="#FFFFFF" />
+                <Text style={styles.completeHandoverBtnText}>Back to Depot QC Orders</Text>
+                <ChevronRight size={18} color="#FFFFFF" />
+              </TouchableOpacity>
+            ) : isHubStage ? (
               <TouchableOpacity
                 style={[styles.completeHandoverBtn, { backgroundColor: '#3B0080' }]}
                 onPress={() => (onAcceptOrder ? onAcceptOrder(order) : onCompleteHandover(order))}

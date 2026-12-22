@@ -173,9 +173,11 @@ function MainApp() {
   const [inspectionOrder, setInspectionOrder] = useState<DeliveryOrder | null>(null);
   const [activeInspectingDroneId, setActiveInspectingDroneId] = useState<string>('');
   const [targetDroneSlotIndex, setTargetDroneSlotIndex] = useState<number | undefined>(undefined);
-  const [inspectionStage, setInspectionStage] = useState<'hub_pickup' | 'customer_delivery'>('customer_delivery');
+  const [inspectionStage, setInspectionStage] = useState<'depot_dispatch' | 'hub_pickup' | 'customer_delivery'>('customer_delivery');
+  const [orderDepotInspectedDrones, setOrderDepotInspectedDrones] = useState<Record<string, string[]>>({});
   const [orderHubInspectedDrones, setOrderHubInspectedDrones] = useState<Record<string, string[]>>({});
   const [orderInspectedDrones, setOrderInspectedDrones] = useState<Record<string, string[]>>({});
+  const isDepotQcUser = ['admin', 'dispatcher', 'fleet_manager'].includes(String(currentUser?.role || '').toLowerCase());
 
   const handleHardwareBack = useCallback(() => {
     if (sosModalOpen) {
@@ -471,14 +473,18 @@ function MainApp() {
   const loadDashboardData = async (pilotId?: string) => {
     try {
       setRefreshing(true);
-      const data = await fetchPilotDashboard(pilotId || currentUser?.id);
+      const data = await fetchPilotDashboard(isDepotQcUser ? undefined : (pilotId || currentUser?.id));
       if (data.kpis) setKpis(data.kpis);
       if (data.chart_data) setChartData(data.chart_data);
       if (Array.isArray(data.active_orders)) {
         setOrders(data.active_orders);
+        const depotSync: Record<string, string[]> = {};
         const hubSync: Record<string, string[]> = {};
         const custSync: Record<string, string[]> = {};
         data.active_orders.forEach((ord: DeliveryOrder) => {
+          if (Array.isArray(ord.depot_inspected_drone_ids) && ord.depot_inspected_drone_ids.length > 0) {
+            depotSync[ord.id] = ord.depot_inspected_drone_ids;
+          }
           if (Array.isArray(ord.hub_inspected_drone_ids) && ord.hub_inspected_drone_ids.length > 0) {
             hubSync[ord.id] = ord.hub_inspected_drone_ids;
           }
@@ -486,6 +492,7 @@ function MainApp() {
             custSync[ord.id] = ord.inspected_drone_ids;
           }
         });
+        setOrderDepotInspectedDrones((prev) => ({ ...depotSync, ...prev }));
         setOrderHubInspectedDrones((prev) => ({ ...hubSync, ...prev }));
         setOrderInspectedDrones((prev) => ({ ...custSync, ...prev }));
 
@@ -494,23 +501,25 @@ function MainApp() {
           if (updated) setSelectedOrder(updated);
         }
       }
-      if (Array.isArray(data.history_orders)) {
-        setHistoryOrders(data.history_orders);
-      } else {
-        try {
-          const hist = await fetchPilotOrderHistory(pilotId || currentUser?.id);
-          if (Array.isArray(hist.orders)) {
-            setHistoryOrders(hist.orders);
-          }
-        } catch {}
-      }
-      try {
-        const tripRes = await getMyTrips();
-        if (Array.isArray(tripRes.trips)) {
-          setMyTrips(tripRes.trips);
+      if (!isDepotQcUser) {
+        if (Array.isArray(data.history_orders)) {
+          setHistoryOrders(data.history_orders);
+        } else {
+          try {
+            const hist = await fetchPilotOrderHistory(pilotId || currentUser?.id);
+            if (Array.isArray(hist.orders)) {
+              setHistoryOrders(hist.orders);
+            }
+          } catch {}
         }
-      } catch {
-        // Non-blocking: keeps dashboard functional if multi-trip migration is not applied yet
+        try {
+          const tripRes = await getMyTrips();
+          if (Array.isArray(tripRes.trips)) {
+            setMyTrips(tripRes.trips);
+          }
+        } catch {
+          // Non-blocking: keeps dashboard functional if multi-trip migration is not applied yet
+        }
       }
     } catch (err: any) {
       const msg = String(err?.message || '');
@@ -652,16 +661,19 @@ function MainApp() {
     setHandoverModalOpen(true);
   };
 
-  const handleOpenSortieDrones = (order: DeliveryOrder, stage?: 'hub_pickup' | 'customer_delivery') => {
-    const computedStage = stage || (order.pilot_acceptance_status === 'pending_acceptance' && order.status !== 'in-flight' ? 'hub_pickup' : 'customer_delivery');
+  const handleOpenSortieDrones = (order: DeliveryOrder, stage?: 'depot_dispatch' | 'hub_pickup' | 'customer_delivery') => {
+    const computedStage = isDepotQcUser
+      ? 'depot_dispatch'
+      : (stage || (order.pilot_acceptance_status === 'pending_acceptance' && order.status !== 'in-flight' ? 'hub_pickup' : 'customer_delivery'));
     setInspectionStage(computedStage);
     setSelectedOrder(order);
     setInspectionOrder(order);
     navigateTo('sortie_drones');
   };
 
-  const handleStartQrInspectionFlow = (order: DeliveryOrder, slotIndex?: number, stage?: 'hub_pickup' | 'customer_delivery') => {
-    if (stage) setInspectionStage(stage);
+  const handleStartQrInspectionFlow = (order: DeliveryOrder, slotIndex?: number, stage?: 'depot_dispatch' | 'hub_pickup' | 'customer_delivery') => {
+    if (isDepotQcUser) setInspectionStage('depot_dispatch');
+    else if (stage) setInspectionStage(stage);
     setSelectedOrder(order);
     setInspectionOrder(order);
     setTargetDroneSlotIndex(slotIndex);
@@ -676,7 +688,15 @@ function MainApp() {
   const handleInspectionSuccess = async (droneId: string, isAllCompleted: boolean, _inspectionId?: string) => {
     const currentOrd = inspectionOrder || selectedOrder;
     if (currentOrd) {
-      if (inspectionStage === 'hub_pickup') {
+      if (inspectionStage === 'depot_dispatch') {
+        setOrderDepotInspectedDrones((prev) => {
+          const existing = prev[currentOrd.id] || currentOrd.depot_inspected_drone_ids || [];
+          return {
+            ...prev,
+            [currentOrd.id]: Array.from(new Set([...existing, droneId])),
+          };
+        });
+      } else if (inspectionStage === 'hub_pickup') {
         setOrderHubInspectedDrones((prev) => {
           const existing = prev[currentOrd.id] || currentOrd.hub_inspected_drone_ids || [];
           return {
@@ -695,14 +715,10 @@ function MainApp() {
       }
     }
 
-    if (!isAllCompleted) {
+    if (!isAllCompleted || inspectionStage === 'hub_pickup' || inspectionStage === 'depot_dispatch') {
       navigateTo('sortie_drones');
       loadDashboardData().catch(() => {});
     } else {
-      if (inspectionStage === 'hub_pickup') {
-        navigateTo('sortie_drones');
-        loadDashboardData().catch(() => {});
-      } else {
         await stopTracking();
         if (foregroundWatcherRef.current) {
           foregroundWatcherRef.current.remove();
@@ -714,7 +730,6 @@ function MainApp() {
         setActiveInspectingDroneId('');
         navigateTo('dashboard');
         loadDashboardData().catch(() => {});
-      }
     }
   };
 
@@ -829,6 +844,8 @@ function MainApp() {
             orders={orders}
             orderInspectedDrones={orderInspectedDrones}
             orderHubInspectedDrones={orderHubInspectedDrones}
+            orderDepotInspectedDrones={orderDepotInspectedDrones}
+            isDepotQcMode={isDepotQcUser}
             refreshing={refreshing}
             onRefresh={() => loadDashboardData()}
             onAcceptOrder={handleOpenAcceptModal}
@@ -924,17 +941,21 @@ function MainApp() {
         {activeScreen === 'sortie_drones' && (
           <SortieDronesScreen
             order={inspectionOrder || selectedOrder}
-            stage={inspectionStage}
+            stage={isDepotQcUser ? 'depot_dispatch' : inspectionStage}
             inspectedDroneIds={
-              inspectionStage === 'hub_pickup'
-                ? (orderHubInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
-                   (inspectionOrder || selectedOrder)?.hub_inspected_drone_ids ||
+              isDepotQcUser || inspectionStage === 'depot_dispatch'
+                ? (orderDepotInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
+                   (inspectionOrder || selectedOrder)?.depot_inspected_drone_ids ||
                    [])
-                : (orderInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
-                   (inspectionOrder || selectedOrder)?.inspected_drone_ids ||
-                   [])
+                : inspectionStage === 'hub_pickup'
+                  ? (orderHubInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
+                     (inspectionOrder || selectedOrder)?.hub_inspected_drone_ids ||
+                     [])
+                  : (orderInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
+                     (inspectionOrder || selectedOrder)?.inspected_drone_ids ||
+                     [])
             }
-            onBack={() => navigateTo(selectedOrder ? 'radar' : 'dashboard')}
+            onBack={() => navigateTo(isDepotQcUser ? 'dashboard' : (selectedOrder ? 'radar' : 'dashboard'))}
             onScanDrone={(slotIndex) => {
               const targetOrd = inspectionOrder || selectedOrder;
               if (targetOrd) handleStartQrInspectionFlow(targetOrd, slotIndex, inspectionStage);
@@ -982,13 +1003,17 @@ function MainApp() {
             order={inspectionOrder || selectedOrder}
             targetDroneSlot={targetDroneSlotIndex}
             inspectedDroneIds={
-              inspectionStage === 'hub_pickup'
-                ? (orderHubInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
-                   (inspectionOrder || selectedOrder)?.hub_inspected_drone_ids ||
+              isDepotQcUser || inspectionStage === 'depot_dispatch'
+                ? (orderDepotInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
+                   (inspectionOrder || selectedOrder)?.depot_inspected_drone_ids ||
                    [])
-                : (orderInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
-                   (inspectionOrder || selectedOrder)?.inspected_drone_ids ||
-                   [])
+                : inspectionStage === 'hub_pickup'
+                  ? (orderHubInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
+                     (inspectionOrder || selectedOrder)?.hub_inspected_drone_ids ||
+                     [])
+                  : (orderInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
+                     (inspectionOrder || selectedOrder)?.inspected_drone_ids ||
+                     [])
             }
             onBack={() => navigateTo(screenHistory.includes('sortie_drones') ? 'sortie_drones' : (selectedOrder ? 'radar' : 'dashboard'))}
             onScannedSuccess={handleQrScannedSuccess}
@@ -999,15 +1024,19 @@ function MainApp() {
           <InspectionScreen
             key={String((inspectionOrder || selectedOrder)?.id || "ord") + "-" + String(activeInspectingDroneId || "main")}
             order={inspectionOrder || selectedOrder}
-            tripId={activeTripForInspection?.id || null}
-            stage={inspectionStage}
+            tripId={isDepotQcUser ? null : (activeTripForInspection?.id || null)}
+            stage={isDepotQcUser ? 'depot_dispatch' : inspectionStage}
             inspectedDroneId={activeInspectingDroneId}
             inspectedDroneIds={
-              inspectionStage === 'hub_pickup'
-                ? (orderHubInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
-                   (inspectionOrder || selectedOrder)?.hub_inspected_drone_ids ||
+              isDepotQcUser || inspectionStage === 'depot_dispatch'
+                ? (orderDepotInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
+                   (inspectionOrder || selectedOrder)?.depot_inspected_drone_ids ||
                    [])
-                : (orderInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
+                : inspectionStage === 'hub_pickup'
+                  ? (orderHubInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
+                     (inspectionOrder || selectedOrder)?.hub_inspected_drone_ids ||
+                     [])
+                  : (orderInspectedDrones[(inspectionOrder || selectedOrder)?.id || ''] ||
                    (inspectionOrder || selectedOrder)?.inspected_drone_ids ||
                    [])
             }
@@ -1047,6 +1076,7 @@ function MainApp() {
           activeScreen={activeScreen}
           onNavigate={(screen) => navigateTo(screen)}
           onTriggerSos={() => setSosModalOpen(true)}
+          isDepotQcMode={isDepotQcUser}
         />
       )}
 

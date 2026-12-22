@@ -21,13 +21,15 @@ interface DashboardScreenProps {
   orders: DeliveryOrder[];
   orderInspectedDrones?: Record<string, string[]>;
   orderHubInspectedDrones?: Record<string, string[]>;
+  orderDepotInspectedDrones?: Record<string, string[]>;
+  isDepotQcMode?: boolean;
   refreshing: boolean;
   onRefresh: () => void;
   onAcceptOrder: (order: DeliveryOrder) => void;
   onStartFlight: (order: DeliveryOrder) => void;
   onCompletePod: (order: DeliveryOrder) => void;
-  onStartQrScan?: (order: DeliveryOrder, slotIndex?: number, stage?: 'hub_pickup' | 'customer_delivery') => void;
-  onOpenSortieDrones?: (order: DeliveryOrder, stage?: 'hub_pickup' | 'customer_delivery') => void;
+  onStartQrScan?: (order: DeliveryOrder, slotIndex?: number, stage?: 'depot_dispatch' | 'hub_pickup' | 'customer_delivery') => void;
+  onOpenSortieDrones?: (order: DeliveryOrder, stage?: 'depot_dispatch' | 'hub_pickup' | 'customer_delivery') => void;
   onViewRadar: (order: DeliveryOrder) => void;
   onViewHistory?: () => void;
   onInspectDrone?: (order?: DeliveryOrder) => void;
@@ -75,6 +77,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   orders,
   orderInspectedDrones = {},
   orderHubInspectedDrones = {},
+  orderDepotInspectedDrones = {},
+  isDepotQcMode = false,
   refreshing,
   onRefresh,
   onAcceptOrder,
@@ -131,21 +135,88 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const initial = displayName.trim().charAt(0).toUpperCase() || 'P';
 
   const renderItem = useCallback(
-    ({ item }: { item: DeliveryOrder }) => (
-      <OrderCard
-        order={item}
-        hubInspectedDroneIds={orderHubInspectedDrones?.[item.id] || item.hub_inspected_drone_ids || []}
-        inspectedDroneIds={orderInspectedDrones?.[item.id] || item.inspected_drone_ids || []}
-        onAcceptPress={onAcceptOrder}
-        onStartFlightPress={onStartFlight}
-        onCompletePodPress={onCompletePod}
-        onStartQrScanPress={onStartQrScan}
-        onOpenSortieDrones={onOpenSortieDrones}
-        onViewRadarPress={onViewRadar}
-        onInspectPress={onInspectDrone}
-      />
-    ),
-    [orderHubInspectedDrones, orderInspectedDrones, onAcceptOrder, onStartFlight, onCompletePod, onStartQrScan, onOpenSortieDrones, onViewRadar, onInspectDrone]
+    ({ item }: { item: DeliveryOrder }) => {
+      if (isDepotQcMode) {
+        const totalUnits = Math.max(
+          item.units_count || 1,
+          (item.reserved_inventory_ids || []).length,
+          (item.items || []).length,
+          1
+        );
+        const depotDone = Array.from(
+          new Set([
+            ...(orderDepotInspectedDrones?.[item.id] || []),
+            ...(item.depot_inspected_drone_ids || []),
+          ])
+        ).length;
+        const isDone = depotDone >= totalUnits;
+        return (
+          <View
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderRadius: 16,
+              padding: 14,
+              marginBottom: 12,
+              borderWidth: 1,
+              borderColor: isDone ? '#A7F3D0' : '#E2E8F0',
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <Text style={{ fontSize: 14, fontWeight: '900', color: '#0F172A' }}>
+                Order #{item.order_number || item.id.slice(0, 8).toUpperCase()}
+              </Text>
+              <View
+                style={{
+                  paddingHorizontal: 9,
+                  paddingVertical: 3,
+                  borderRadius: 999,
+                  backgroundColor: isDone ? '#DCFCE7' : '#FEF3C7',
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '800', color: isDone ? '#166534' : '#92400E' }}>
+                  {isDone ? 'QC Ready ✓' : `Depot QC: ${depotDone}/${totalUnits}`}
+                </Text>
+              </View>
+            </View>
+            <Text style={{ fontSize: 12, color: '#475569', marginBottom: 4 }} numberOfLines={1}>
+              Customer: {item.customer_name || 'Customer'} · {totalUnits} Drone(s)
+            </Text>
+            <Text style={{ fontSize: 11, color: '#64748B', marginBottom: 10 }} numberOfLines={2}>
+              {item.drop_address || item.delivery_address || 'Delivery Destination'}
+            </Text>
+            <TouchableOpacity
+              onPress={() => onOpenSortieDrones?.(item, 'depot_dispatch')}
+              activeOpacity={0.85}
+              style={{
+                backgroundColor: isDone ? '#059669' : '#5A00B8',
+                paddingVertical: 10,
+                borderRadius: 10,
+                alignItems: 'center',
+              }}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
+                {isDone ? 'View / Re-verify Depot QC' : 'Scan QR & Inspect Drones →'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        );
+      }
+      return (
+        <OrderCard
+          order={item}
+          hubInspectedDroneIds={orderHubInspectedDrones?.[item.id] || item.hub_inspected_drone_ids || []}
+          inspectedDroneIds={orderInspectedDrones?.[item.id] || item.inspected_drone_ids || []}
+          onAcceptPress={onAcceptOrder}
+          onStartFlightPress={onStartFlight}
+          onCompletePodPress={onCompletePod}
+          onStartQrScanPress={onStartQrScan}
+          onOpenSortieDrones={onOpenSortieDrones}
+          onViewRadarPress={onViewRadar}
+          onInspectPress={onInspectDrone}
+        />
+      );
+    },
+    [isDepotQcMode, orderDepotInspectedDrones, orderHubInspectedDrones, orderInspectedDrones, onAcceptOrder, onStartFlight, onCompletePod, onStartQrScan, onOpenSortieDrones, onViewRadar, onInspectDrone]
   );
 
   const header = (
@@ -196,7 +267,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       />
 
 
-      {myTrips.length > 0 && (
+      {!isDepotQcMode && myTrips.length > 0 && (
         <View style={{ marginBottom: 14 }}>
           <View style={[styles.titleLeftGroup, { marginBottom: 8 }]}>
             <View style={styles.titleIcon}>

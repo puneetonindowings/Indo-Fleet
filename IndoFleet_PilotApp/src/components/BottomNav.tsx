@@ -12,6 +12,7 @@ interface BottomNavProps {
   activeScreen: string;
   onNavigate: (screen: string) => void;
   onTriggerSos: () => void;
+  isDepotQcMode?: boolean;
 }
 
 const ACTIVE = '#5A00B8';
@@ -116,6 +117,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   activeScreen,
   onNavigate,
   onTriggerSos,
+  isDepotQcMode = false,
 }) => {
   const pulse = useRef(new Animated.Value(0)).current;
   const sosPress = useRef(new Animated.Value(1)).current;
@@ -143,6 +145,15 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 
   const left = TABS.slice(0, 2);
   const right = TABS.slice(2);
+
+  if (isDepotQcMode) {
+    return (
+      <View style={styles.container} accessibilityRole="tablist">
+        <TabButton tab={TABS[0]} active={activeScreen === 'dashboard'} onPress={() => onNavigate('dashboard')} />
+        <TabButton tab={TABS[3]} active={activeScreen === 'profile'} onPress={() => onNavigate('profile')} />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container} accessibilityRole="tablist">

@@ -4691,11 +4691,11 @@ router.post('/pilot/login', authLimiter, async (req, res) => {
     }
 
     const userRole = (user.role || '').toLowerCase();
-    const allowedRoles = ['delivery', 'pilot', 'admin'];
+    const allowedRoles = ['delivery', 'pilot', 'admin', 'dispatcher', 'fleet_manager'];
     if (!allowedRoles.includes(userRole)) {
       res.status(403).json({
         success: false,
-        error: `Unauthorized Access: This app is strictly for Delivery Partners and Admins. Your account has the role '${user.role || 'user'}'. Please use the IndoFleet Web Portal or contact Admin.`
+        error: `Unauthorized Access: This app is strictly for IndoFleet Operations & Delivery Partners. Your account has the role '${user.role || 'user'}'.`
       });
       return;
     }
@@ -4793,17 +4793,21 @@ router.get('/pilot/dashboard', async (req, res) => {
       return;
     }
     const isOps = ['admin', 'dispatcher', 'fleet_manager'].includes(authUser.role);
-    const pilotId = isOps ? ((req.query.pilotId as string) || '') : String(authUser.id);
+    const requestedPilotId = (req.query.pilotId as string) || '';
+    const isDepotQcView = isOps && (!requestedPilotId || requestedPilotId === String(authUser.id));
+    const pilotId = isOps ? requestedPilotId : String(authUser.id);
     const userEmail = String(authUser.email || '').trim().toLowerCase();
     const orders = await fileDB.getOrders();
     const todayStart = getTodayStartIso();
 
-    const pilotOrders = isOps
-      ? (pilotId ? orders.filter((o: any) => o.assigned_pilot_id === pilotId || o.pilot_assigned === pilotId) : orders)
-      : orders.filter((o: any) =>
-          String(o.assigned_pilot_id || '') === pilotId ||
-          (userEmail && String(o.pilot_email || '').trim().toLowerCase() === userEmail)
-        );
+    const pilotOrders = isDepotQcView
+      ? orders.filter((o: any) => ['pending', 'assigned'].includes(o.status))
+      : isOps
+        ? orders.filter((o: any) => o.assigned_pilot_id === pilotId || o.pilot_assigned === pilotId)
+        : orders.filter((o: any) =>
+            String(o.assigned_pilot_id || '') === pilotId ||
+            (userEmail && String(o.pilot_email || '').trim().toLowerCase() === userEmail)
+          );
 
     const totalAssigned = pilotOrders.filter((o: any) => ['pending', 'assigned', 'taking-off', 'in-flight', 'out-for-delivery'].includes(o.status)).length;
     const totalDelivered = pilotOrders.filter((o: any) => o.status === 'delivered').length;
@@ -4864,6 +4868,7 @@ router.get('/pilot/dashboard', async (req, res) => {
         assigned_drone_ids: Array.isArray(o.assigned_drone_ids) ? o.assigned_drone_ids : (Array.isArray(o.reserved_inventory_ids) ? o.reserved_inventory_ids : []),
         drones: Array.isArray(o.reserved_inventory_ids) && o.reserved_inventory_ids.length > 0 ? o.reserved_inventory_ids : [o.assigned_drone_id || o.drone_id].filter(Boolean),
         hub_inspected_drone_ids: Array.isArray(o.hub_inspected_drone_ids) ? o.hub_inspected_drone_ids : [],
+        depot_inspected_drone_ids: Array.isArray(o.depot_inspected_drone_ids) ? o.depot_inspected_drone_ids : [],
         inspected_drone_ids: Array.isArray(o.inspected_drone_ids) ? o.inspected_drone_ids : [],
         status: o.status,
         units_count: o.units_count || (o.reserved_inventory_ids || []).length || 1,
@@ -4915,6 +4920,7 @@ router.get('/pilot/dashboard', async (req, res) => {
         assigned_drone_ids: Array.isArray(o.assigned_drone_ids) ? o.assigned_drone_ids : (Array.isArray(o.reserved_inventory_ids) ? o.reserved_inventory_ids : []),
         drones: Array.isArray(o.reserved_inventory_ids) && o.reserved_inventory_ids.length > 0 ? o.reserved_inventory_ids : [o.assigned_drone_id || o.drone_id].filter(Boolean),
         hub_inspected_drone_ids: Array.isArray(o.hub_inspected_drone_ids) ? o.hub_inspected_drone_ids : [],
+        depot_inspected_drone_ids: Array.isArray(o.depot_inspected_drone_ids) ? o.depot_inspected_drone_ids : [],
         inspected_drone_ids: Array.isArray(o.inspected_drone_ids) ? o.inspected_drone_ids : [],
         status: o.status,
         units_count: o.units_count || (o.reserved_inventory_ids || []).length || 1,
@@ -5050,6 +5056,7 @@ router.get('/pilot/history', async (req, res) => {
         assigned_drone_ids: Array.isArray(o.assigned_drone_ids) ? o.assigned_drone_ids : (Array.isArray(o.reserved_inventory_ids) ? o.reserved_inventory_ids : []),
         drones: Array.isArray(o.reserved_inventory_ids) && o.reserved_inventory_ids.length > 0 ? o.reserved_inventory_ids : [o.assigned_drone_id || o.drone_id].filter(Boolean),
         hub_inspected_drone_ids: Array.isArray(o.hub_inspected_drone_ids) ? o.hub_inspected_drone_ids : [],
+        depot_inspected_drone_ids: Array.isArray(o.depot_inspected_drone_ids) ? o.depot_inspected_drone_ids : [],
         inspected_drone_ids: Array.isArray(o.inspected_drone_ids) ? o.inspected_drone_ids : [],
         status: o.status,
         units_count: o.units_count || (o.reserved_inventory_ids || []).length || 1,
