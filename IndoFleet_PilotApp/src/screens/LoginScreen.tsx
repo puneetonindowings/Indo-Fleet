@@ -23,7 +23,7 @@ interface LoginScreenProps {
   onLoginSuccess: (user: UserProfile, mustChangePassword?: boolean) => void;
 }
 
-const ALLOWED_ROLES = ['delivery', 'pilot', 'admin'];
+const ALLOWED_ROLES = ['delivery', 'pilot', 'admin', 'dispatcher', 'fleet_manager'];
 
 const COLORS = {
   bg: '#FFFFFF',
@@ -70,7 +70,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       if (!ALLOWED_ROLES.includes(role)) {
         Alert.alert(
           'Account not allowed',
-          `This app is for Delivery Partners and Admins. Your account role is "${res.user.role}". Please use the IndoFleet web portal instead.`
+          `This app is for IndoFleet Delivery Partners and Operations Staff. Your account role is "${res.user.role}".`
         );
         return;
       }
