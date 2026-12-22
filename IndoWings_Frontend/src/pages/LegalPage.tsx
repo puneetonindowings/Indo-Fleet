@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { Shield, Lock, FileText, Database, Cookie, Truck, Scale } from "lucide-react";
+import { Shield, Lock, FileText, Database, Cookie, Scale } from "lucide-react";
 
 interface LegalPageProps {
   onNavigate?: (page: string) => void;
@@ -10,7 +10,6 @@ const SECTIONS = [
   { id: "privacy", icon: Lock, label: "Privacy Policy" },
   { id: "terms", icon: FileText, label: "Terms & IP" },
   { id: "cookies", icon: Cookie, label: "Cookie & Tracking" },
-  { id: "refund-shipping", icon: Truck, label: "Refund & Shipping" },
   { id: "grievance", icon: Scale, label: "Grievance Officer" },
   { id: "aup-ai", icon: Shield, label: "Acceptable Use & AI" },
   { id: "security", icon: Shield, label: "Security Disclosure" },
@@ -142,11 +141,11 @@ export const LegalPage: React.FC<LegalPageProps> = ({ section }) => {
             </div>
             <div>
               <h3 className="text-base font-black text-[#171222] mb-2">4. Liability</h3>
-              <p>IndoFleet maximum liability per delivery is limited to the declared value of the package or Rs. 5,000, whichever is lower. We are not liable for delays caused by weather, DGCA airspace restrictions, or events beyond operational control.</p>
+              <p>IndoFleet is not liable for transit delays caused by weather, traffic, regulatory airspace/road restrictions, or events beyond operational control.</p>
             </div>
             <div>
-              <h3 className="text-base font-black text-[#171222] mb-2">5. Cancellations &amp; Refunds</h3>
-              <p>Orders can be cancelled before UAV dispatch for a full refund. Once the drone is in flight, cancellation is not possible. Refunds for failed deliveries are processed within 5-7 business days.</p>
+              <h3 className="text-base font-black text-[#171222] mb-2">5. Order Cancellations</h3>
+              <p>Bookings may be cancelled prior to dispatch/in-transit handover directly from your Order History or Track Order view. Once transit has started, cancellations are subject to operational review. This portal does not process online payments or monetary refunds.</p>
             </div>
             <div>
               <h3 className="text-base font-black text-[#171222] mb-2">6. Service Availability, IP Rights &amp; Jurisdiction</h3>
@@ -179,40 +178,16 @@ export const LegalPage: React.FC<LegalPageProps> = ({ section }) => {
           </div>
         </section>
 
-        <section id="refund-shipping" className="scroll-mt-24">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-10 h-10 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center"><Truck className="w-5 h-5" /></div>
-            <div>
-              <h2 className="text-2xl font-black text-[#171222]">Refund, Return &amp; Shipping Policy</h2>
-              <p className="text-xs text-slate-400 mt-0.5">Consumer Protection (E-Commerce) Rules, 2020 Compliant</p>
-            </div>
-          </div>
-          <div className="bg-white rounded-3xl border border-slate-200 p-7 sm:p-10 space-y-6 text-sm text-slate-600 leading-relaxed">
-            <div>
-              <h3 className="text-base font-black text-[#171222] mb-2">1. Dispatch &amp; Shipping</h3>
-              <p>Orders booked on the IndoFleet portal are inspected at the Central Warehouse Hub (Noida Sector 62), assigned a verified fleet unit/driver, and tracked live with email OTP handover verification.</p>
-            </div>
-            <div>
-              <h3 className="text-base font-black text-[#171222] mb-2">2. Cancellation &amp; Return</h3>
-              <p>Bookings may be cancelled prior to dispatch/in-transit handover directly from your Order History / Track Order view. Once airframe/vehicle transit has started, cancellations are subject to operational review. Damaged or defective units flagged during delivery inspection are eligible for immediate RMA replacement.</p>
-            </div>
-            <div>
-              <h3 className="text-base font-black text-[#171222] mb-2">3. Refund Timeline</h3>
-              <p>Approved refunds or credit adjustments for eligible cancelled or undelivered bookings are processed within 5–7 business days to the original corporate account/mode.</p>
-            </div>
-          </div>
-        </section>
-
         <section id="grievance" className="scroll-mt-24">
           <div className="flex items-center gap-3 mb-6">
             <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center"><Scale className="w-5 h-5" /></div>
             <div>
               <h2 className="text-2xl font-black text-[#171222]">Grievance Officer &amp; Takedown Redressal</h2>
-              <p className="text-xs text-slate-400 mt-0.5">IT Act, 2000 &bull; IT Rules &bull; E-Commerce Rules, 2020</p>
+              <p className="text-xs text-slate-400 mt-0.5">IT Act, 2000 &bull; IT Rules &bull; DPDP Act, 2023</p>
             </div>
           </div>
           <div className="bg-white rounded-3xl border border-slate-200 p-7 sm:p-10 space-y-6 text-sm text-slate-600 leading-relaxed">
-            <p>In accordance with the Information Technology Act, 2000, IT Rules, DPDP Act 2023, and Consumer Protection (E-Commerce) Rules, 2020, users may contact our Grievance Officer for complaints, data/privacy requests, or unlawful content takedown notices:</p>
+            <p>In accordance with the Information Technology Act, 2000, IT Rules, and DPDP Act 2023, users may contact our Grievance Officer for complaints, data/privacy requests, or unlawful content takedown notices:</p>
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
               <p className="font-bold text-[#171222]">Grievance Officer — IndoFleet / IndoWings Operations</p>
               <p>Office: Central Operations Plant, Sector 62, Noida, Uttar Pradesh, India</p>
@@ -245,11 +220,10 @@ export const LegalPage: React.FC<LegalPageProps> = ({ section }) => {
               </ul>
             </div>
             <div>
-              <h3 className="text-base font-black text-[#171222] mb-2">3. AI Labelling, Training Opt-In &amp; Audit Logs</h3>
+              <h3 className="text-base font-black text-[#171222] mb-2">3. Training Opt-In &amp; Audit Logging</h3>
               <ul className="list-disc pl-5 space-y-1">
-                <li>Any synthetic or AI-generated media published on the platform is clearly labelled in accordance with amended IT Rules (2026).</li>
-                <li>IndoFleet does <strong>not</strong> train third-party AI/LLM models on customer prompts or order files without explicit opt-in consent.</li>
-                <li>Security and abuse audit logs (timestamps, IP, user ID — without plaintext secrets) are retained for 180 days per CERT-In directions, with quarterly compliance reminders to active users.</li>
+                <li>IndoFleet operates a rule-based order/support assistant and does <strong>not</strong> train third-party AI/LLM models on customer prompts or order files.</li>
+                <li>Abuse/injection blocks and operational audit records are logged with PII redaction (without plaintext passwords or OTPs).</li>
               </ul>
             </div>
           </div>
@@ -268,20 +242,20 @@ export const LegalPage: React.FC<LegalPageProps> = ({ section }) => {
             <div>
               <h3 className="text-base font-black text-[#171222] mb-2">1. Platform Security</h3>
               <ul className="list-disc pl-5 space-y-1">
-                <li>All API communications use HTTPS/TLS 1.3 encryption</li>
-                <li>User authentication uses JWT tokens</li>
-                <li>OTP-based phone verification for all account logins</li>
-                <li>Passwords are salted and hashed with scrypt alongside email OTP verification</li>
+                <li>All API communications use HTTPS/TLS encryption</li>
+                <li>User authentication uses signed JWT tokens and role-based access control</li>
+                <li>Email-based OTP verification for account actions, dispatch, and delivery handover</li>
+                <li>Passwords are salted and hashed with scrypt</li>
                 <li>Enterprise orders follow pre-authorized corporate dispatch protocols</li>
               </ul>
             </div>
             <div>
-              <h3 className="text-base font-black text-[#171222] mb-2">2. UAV Security</h3>
+              <h3 className="text-base font-black text-[#171222] mb-2">2. Fleet &amp; Telemetry Security</h3>
               <ul className="list-disc pl-5 space-y-1">
-                <li>All drones operate on encrypted telemetry channels</li>
-                <li>C2 links comply with DGCA BVLOS operational requirements</li>
-                <li>Autonomous fail-safe protocols activated on signal loss or weather breach</li>
-                <li>Flight logs are cryptographically signed and tamper-evident</li>
+                <li>All app-to-server GPS telemetry and WebSocket updates run over HTTPS/WSS</li>
+                <li>Monotonic timestamp checks prevent stale/replayed GPS overwrites</li>
+                <li>Inspection photos and SOS audio are stored in private access-controlled storage</li>
+                <li>Operational and inspection logs are stored in Supabase PostgreSQL with timestamps</li>
               </ul>
             </div>
             <div>
@@ -314,17 +288,16 @@ export const LegalPage: React.FC<LegalPageProps> = ({ section }) => {
               <ul className="list-disc pl-5 space-y-1">
                 <li>India Digital Personal Data Protection (DPDP) Act, 2023 &amp; Rules (2025)</li>
                 <li>IT Act, 2000, IT (Amendment) Act, 2008 &amp; IT Rules (2011 SPDI / Intermediary Rules)</li>
-                <li>Consumer Protection (E-Commerce) Rules, 2020</li>
-                <li>DGCA Drone Rules 2021 — flight log retention mandates</li>
+                <li>DGCA Drone Rules 2021 — operational record mandates</li>
               </ul>
             </div>
             <div>
               <h3 className="text-base font-black text-[#171222] mb-2">2. Data Storage</h3>
               <ul className="list-disc pl-5 space-y-1">
-                <li>All user data stored on Supabase (PostgreSQL) in Asia-Pacific region</li>
-                <li>Database access restricted to authenticated backend services only</li>
-                <li>Row-level security policies prevent cross-user data access</li>
-                <li>Automated backups every 24 hours with 30-day retention</li>
+                <li>All user data stored on Supabase (PostgreSQL)</li>
+                <li>Database access restricted to authenticated backend services via service role</li>
+                <li>Row-level security policies prevent unauthorized direct table access</li>
+                <li>Database access controls and managed cloud storage via Supabase</li>
               </ul>
             </div>
             <div>

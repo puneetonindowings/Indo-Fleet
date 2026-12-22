@@ -61,7 +61,7 @@ const getInitialPage = (): Page => {
   if (p.includes('/docs') || p.includes('/documentation')) return 'docs';
   if (p.includes('/company')) return 'company';
   if (p.includes('/feedback')) return 'feedback';
-  if (p.includes('/legal') || p.includes('/privacy') || p.includes('/terms') || p.includes('/cookies') || p.includes('/refund-policy') || p.includes('/shipping-policy') || p.includes('/grievance') || p.includes('/aup') || p.includes('/acceptable-use') || p.includes('/security-disclosure') || p.includes('/data-protection')) return 'legal';
+  if (p.includes('/legal') || p.includes('/privacy') || p.includes('/terms') || p.includes('/cookies') || p.includes('/grievance') || p.includes('/aup') || p.includes('/acceptable-use') || p.includes('/security-disclosure') || p.includes('/data-protection')) return 'legal';
   if (p.includes('/support') || p.includes('/guide') || p.includes('/fix')) return 'support';
   if (p.includes('/404') || p.includes('/not-found')) return '404';
   if (p === '/' || p === '') return 'home';
@@ -393,13 +393,11 @@ export const App: React.FC = () => {
                     ? 'terms'
                     : window.location.pathname.includes('/cookies')
                       ? 'cookies'
-                      : window.location.pathname.includes('/refund') || window.location.pathname.includes('/shipping')
-                        ? 'refund-shipping'
-                        : window.location.pathname.includes('/grievance')
-                          ? 'grievance'
-                          : (window.location.pathname.includes('/aup') || window.location.pathname.includes('/acceptable-use'))
-                            ? 'aup-ai'
-                            : undefined)
+                      : window.location.pathname.includes('/grievance')
+                        ? 'grievance'
+                        : (window.location.pathname.includes('/aup') || window.location.pathname.includes('/acceptable-use'))
+                          ? 'aup-ai'
+                          : undefined)
               }
             />
           ) : currentPage === '404' ? (
@@ -454,8 +452,12 @@ export const App: React.FC = () => {
         </div>
       )}
       <Chatbot onNavigate={handleNavigate} />
-      <SpeedInsights />
-      <Analytics />
+      {cookieConsent === 'all' && (
+        <>
+          <SpeedInsights />
+          <Analytics />
+        </>
+      )}
     </div>
   );
 };

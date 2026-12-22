@@ -246,13 +246,12 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, currentUser }) => {
             <a href="/legal#privacy" onClick={navTo('legal', '/legal', 'privacy')} className="hover:text-purple-400 transition-colors">Privacy Policy</a>
             <a href="/legal#terms" onClick={navTo('legal', '/legal', 'terms')} className="hover:text-purple-400 transition-colors">Terms &amp; Conditions</a>
             <a href="/legal#cookies" onClick={navTo('legal', '/legal', 'cookies')} className="hover:text-purple-400 transition-colors">Cookie Notice</a>
-            <a href="/legal#refund-shipping" onClick={navTo('legal', '/legal', 'refund-shipping')} className="hover:text-purple-400 transition-colors">Refund &amp; Shipping</a>
             <a href="/legal#grievance" onClick={navTo('legal', '/legal', 'grievance')} className="hover:text-purple-400 transition-colors">Grievance Officer</a>
             <a href="/legal#aup-ai" onClick={navTo('legal', '/legal', 'aup-ai')} className="hover:text-purple-400 transition-colors">Acceptable Use &amp; AI</a>
             <a href="/legal#data-protection" onClick={navTo('legal', '/legal', 'data-protection')} className="hover:text-purple-400 transition-colors">DPDP &amp; IT Act</a>
           </div>
           <span className="text-[11px] text-slate-400">
-            IT Act 2000 &bull; DPDP Act 2023 &bull; E-Commerce Rules 2020 Compliant
+            IT Act 2000 &bull; DPDP Act 2023 Compliant
           </span>
         </div>
 

@@ -32,7 +32,7 @@ function hasInjection(val: any): boolean {
 
 export const securityShield = (req: Request, res: Response, next: NextFunction): void => {
   if (hasInjection(req.query) || hasInjection(req.params) || hasInjection(req.body)) {
-    console.warn(`[securityShield] Blocked potential injection attempt from IP ${req.ip} on ${req.method} ${req.originalUrl}`);
+    console.warn(`[securityShield] Blocked potential injection/abuse attempt from IP ${req.ip} on ${req.method} ${redactSensitivePii(req.originalUrl)}`);
     res.status(400).json({
       error: 'Security validation failed: Request contains disallowed syntax or potential injection pattern.'
     });
