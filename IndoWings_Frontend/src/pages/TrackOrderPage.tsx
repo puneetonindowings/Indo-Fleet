@@ -96,7 +96,8 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({ onNavigate, init
         .catch(() => {});
     };
     fetchTrips();
-    const interval = setInterval(() => {
+
+    const refreshOrderAndTrips = () => {
       fetch(`${API_BASE_URL}/api/delivery/orders/${order.id}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
@@ -112,8 +113,44 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({ onNavigate, init
         })
         .catch(() => {});
       fetchTrips();
-    }, 4000);
-    return () => clearInterval(interval);
+    };
+
+    let interval: ReturnType<typeof setInterval>;
+    const startPolling = (ms: number) => {
+      if (interval) clearInterval(interval);
+      interval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        refreshOrderAndTrips();
+      }, ms);
+    };
+    startPolling(4000);
+
+    let ws: WebSocket | null = null;
+    try {
+      if (typeof WebSocket !== 'undefined') {
+        const wsBase = API_BASE_URL.replace(/^http/i, 'ws').replace(/\/+$/, '');
+        const token = localStorage.getItem('iw_delivery_token') || '';
+        const wsUrl = `${wsBase}/ws/tracking?orderId=${encodeURIComponent(order.id)}${token ? `&token=${encodeURIComponent(token)}` : ''}`;
+        ws = new WebSocket(wsUrl);
+        ws.onopen = () => startPolling(15000);
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data);
+            if (msg?.type === 'gps_update' || msg?.type === 'trip_update') {
+              refreshOrderAndTrips();
+            }
+          } catch {}
+        };
+        ws.onclose = () => startPolling(4000);
+      }
+    } catch {}
+
+    return () => {
+      if (interval) clearInterval(interval);
+      try {
+        ws?.close();
+      } catch {}
+    };
   }, [order?.id, order?.status]);
 
   const customerTripPins: LiveMapDriverPin[] = React.useMemo(() => {

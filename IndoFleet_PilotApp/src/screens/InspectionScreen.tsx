@@ -1160,7 +1160,7 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
             </View>
           </View>
           <Text style={styles.sectionSubtitle}>
-            Agar koi issue hai to issue likhein, warna "OK Tested" jaisa likhein. Quick chip tap karke bhi autofill kar sakte hain:
+            Agar koi issue hai to issue likhein, warna &quot;OK Tested&quot; jaisa likhein. Quick chip tap karke bhi autofill kar sakte hain:
           </Text>
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>

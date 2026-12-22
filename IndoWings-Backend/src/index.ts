@@ -13,6 +13,7 @@ import notificationRoutes from './routes/notifications.js';
 import { verifySupabaseConnection } from './supabase.js';
 import { seedDefaultAccounts } from './seed.js';
 import { securityShield } from './middleware/securityShield.js';
+import { attachTrackingWebSocket } from './services/realtimeTracking.js';
 
 const app = express();
 const trustProxy = process.env.TRUST_PROXY;
@@ -135,6 +136,7 @@ verifySupabaseConnection()
       console.log(`Server listening on port ${PORT}`);
       console.log(`API endpoints mounted at http://localhost:${PORT}/api`);
     });
+    attachTrackingWebSocket(server);
     server.on('error', (err: any) => {
       if (err.code === 'EADDRINUSE') {
         console.error(`[startup] Port ${PORT} is already in use. Please free port ${PORT} or terminate the existing process.`);

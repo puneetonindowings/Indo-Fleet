@@ -9,7 +9,7 @@ export const LOCATION_TASK_NAME = 'IndoFleet_PILOT_BG_LOCATION';
 const STORAGE_ACTIVE_ORDER_ID = '@IndoFleet_active_order_id';
 const STORAGE_ACTIVE_TRIP_ID = '@IndoFleet_active_trip_id';
 const STORAGE_OFFLINE_GPS_QUEUE = '@IndoFleet_offline_gps_queue';
-const MAX_OFFLINE_GPS_QUEUE = 50;
+const MAX_OFFLINE_GPS_QUEUE = 500;
 
 interface QueuedGpsPoint {
   kind: 'trip' | 'order';
@@ -182,7 +182,7 @@ export async function requestLocationPermissions(): Promise<{ foreground: boolea
     try {
       const { status: bgStatus } = await Location.requestBackgroundPermissionsAsync();
       return { foreground: true, background: bgStatus === 'granted' };
-    } catch (err) {
+    } catch {
       return { foreground: true, background: false };
     }
   } catch (err) {

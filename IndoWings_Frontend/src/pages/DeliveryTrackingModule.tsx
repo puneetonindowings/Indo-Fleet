@@ -162,11 +162,57 @@ export const DeliveryTrackingModule: React.FC<DeliveryTrackingModuleProps> = () 
   useEffect(() => {
     fetchOrders();
     fetchLivePins();
-    const gpsInterval = setInterval(fetchLivePins, 4000);
-    const ordersInterval = setInterval(fetchOrders, 30000);
+
+    let ws: WebSocket | null = null;
+    let wsConnected = false;
+    let gpsInterval: ReturnType<typeof setInterval>;
+
+    const startPolling = (ms: number) => {
+      if (gpsInterval) clearInterval(gpsInterval);
+      gpsInterval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        fetchLivePins();
+      }, ms);
+    };
+
+    startPolling(4000);
+    const ordersInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchOrders();
+    }, 30000);
+
+    try {
+      const token = localStorage.getItem('iw_delivery_token') || '';
+      if (token && typeof WebSocket !== 'undefined') {
+        const wsBase = API_BASE_URL.replace(/^http/i, 'ws').replace(/\/+$/, '');
+        ws = new WebSocket(`${wsBase}/ws/tracking?token=${encodeURIComponent(token)}`);
+        ws.onopen = () => {
+          wsConnected = true;
+          startPolling(15000);
+        };
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data);
+            if (msg?.type === 'gps_update' || msg?.type === 'trip_update') {
+              fetchLivePins();
+            }
+          } catch {}
+        };
+        ws.onclose = () => {
+          if (wsConnected) {
+            wsConnected = false;
+            startPolling(4000);
+          }
+        };
+      }
+    } catch {}
+
     return () => {
-      clearInterval(gpsInterval);
+      if (gpsInterval) clearInterval(gpsInterval);
       clearInterval(ordersInterval);
+      try {
+        ws?.close();
+      } catch {}
     };
   }, []);
 

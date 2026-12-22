@@ -1,6 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { supabase } from '../supabase.js';
+
+const MEDIA_BUCKET = 'indofleet-media';
+let bucketVerified = false;
 
 function getCandidateMediaDirs(): string[] {
   return [
@@ -32,20 +36,71 @@ function ensureMediaDir() {
   }
 }
 
+function getMimeTypeForExt(ext: string): string {
+  switch (ext.toLowerCase()) {
+    case '.png': return 'image/png';
+    case '.webp': return 'image/webp';
+    case '.mp4': return 'video/mp4';
+    case '.webm': return 'video/webm';
+    case '.weba': return 'audio/webm';
+    case '.m4a': return 'audio/mp4';
+    case '.ogg': return 'audio/ogg';
+    case '.mp3': return 'audio/mpeg';
+    case '.wav': return 'audio/wav';
+    case '.aac': return 'audio/aac';
+    case '.svg': return 'image/svg+xml';
+    default: return 'image/jpeg';
+  }
+}
+
+async function ensureSupabaseMediaBucket(): Promise<boolean> {
+  if (bucketVerified) return true;
+  if (!supabase) return false;
+  try {
+    const { data, error } = await supabase.storage.getBucket(MEDIA_BUCKET);
+    if (!error && data) {
+      bucketVerified = true;
+      return true;
+    }
+    const { error: createErr } = await supabase.storage.createBucket(MEDIA_BUCKET, { public: false });
+    if (!createErr || /already exists/i.test(createErr.message)) {
+      bucketVerified = true;
+      return true;
+    }
+  } catch (err: any) {
+    console.warn('[MediaService] Bucket check notice:', err?.message || err);
+  }
+  return false;
+}
+
+async function uploadBufferToSupabase(filename: string, buffer: Buffer, mimeType: string): Promise<void> {
+  if (!supabase) return;
+  try {
+    const ok = await ensureSupabaseMediaBucket();
+    if (!ok) return;
+    const { error } = await supabase.storage
+      .from(MEDIA_BUCKET)
+      .upload(filename, buffer, { contentType: mimeType, upsert: true });
+    if (error) {
+      console.warn('[MediaService] Supabase upload notice:', error.message);
+    }
+  } catch (err: any) {
+    console.warn('[MediaService] Supabase upload exception:', err?.message || err);
+  }
+}
+
 /**
- * Saves a base64 image, video, or audio clip to disk and returns a clean relative URL.
+ * Saves a base64 image, video, or audio clip to Supabase Storage + local cache and returns a clean relative URL.
  * If input is already an HTTP URL or clean relative URL, returns it unchanged.
  */
 export function saveMedia(raw: string, type: 'image' | 'video' | 'audio' = 'image', originalName?: string): string {
   if (!raw || typeof raw !== 'string') return '';
   const trimmed = raw.trim();
 
-  // If already a clean relative URL or absolute URL, return as is
   if (trimmed.startsWith('/api/delivery/media/') || trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     return trimmed;
   }
 
-  // Handle data URIs or raw base64 payloads
   const isDataUri = trimmed.startsWith('data:');
   const isRawBase64 = !isDataUri && trimmed.length > 200 && /^[A-Za-z0-9+/=\r\n]+$/.test(trimmed.slice(0, 100));
 
@@ -89,13 +144,14 @@ export function saveMedia(raw: string, type: 'image' | 'video' | 'audio' = 'imag
       const filePath = path.join(primaryDir, filename);
 
       fs.writeFileSync(filePath, buffer);
+      const mimeType = getMimeTypeForExt(`.${detectedExt}`);
+      void uploadBufferToSupabase(filename, buffer, mimeType);
       return `/api/delivery/media/${filename}`;
     } catch (err) {
       console.warn('[MediaService] Failed to decode base64 media:', err);
     }
   }
 
-  // If raw string looks like a legacy placeholder e.g. [media_ref_1234b] or media_recorded_1234b
   const cleanRef = trimmed.replace(/[^a-zA-Z0-9_-]/g, '');
   if (cleanRef.startsWith('media_ref_') || cleanRef.startsWith('media_recorded_')) {
     return `/api/delivery/media/${cleanRef}.jpg`;
@@ -105,42 +161,46 @@ export function saveMedia(raw: string, type: 'image' | 'video' | 'audio' = 'imag
 }
 
 /**
- * Resolves a requested media filename from disk or returns a verified SVG placeholder.
+ * Resolves a requested media filename from local disk, Supabase Storage, or a verified SVG placeholder.
  */
-export function resolveMedia(filename: string): {
+export async function resolveMediaAsync(filename: string): Promise<{
   exists: boolean;
   filePath?: string;
+  buffer?: Buffer;
   mimeType: string;
   svgContent?: string;
-} {
+}> {
   ensureMediaDir();
   const safeFilename = path.basename(filename);
-  
-  // Search across candidate directories
+  const ext = path.extname(safeFilename).toLowerCase();
+  const mimeType = getMimeTypeForExt(ext);
+
   for (const dir of getCandidateMediaDirs()) {
     if (fs.existsSync(dir)) {
       const candidatePath = path.join(dir, safeFilename);
       if (fs.existsSync(candidatePath)) {
-        const ext = path.extname(safeFilename).toLowerCase();
-        let mimeType = 'image/jpeg';
-        if (ext === '.png') mimeType = 'image/png';
-        else if (ext === '.webp') mimeType = 'image/webp';
-        else if (ext === '.mp4') mimeType = 'video/mp4';
-        else if (ext === '.webm') mimeType = 'video/webm';
-        else if (ext === '.weba') mimeType = 'audio/webm';
-        else if (ext === '.m4a') mimeType = 'audio/mp4';
-        else if (ext === '.ogg') mimeType = 'audio/ogg';
-        else if (ext === '.mp3') mimeType = 'audio/mpeg';
-        else if (ext === '.wav') mimeType = 'audio/wav';
-        else if (ext === '.aac') mimeType = 'audio/aac';
-        else if (ext === '.svg') mimeType = 'image/svg+xml';
-
         return { exists: true, filePath: candidatePath, mimeType };
       }
     }
   }
 
-  // Return a crisp SVG proof card for legacy or missing references
+  if (supabase) {
+    try {
+      const { data, error } = await supabase.storage.from(MEDIA_BUCKET).download(safeFilename);
+    if (!error && data) {
+      const arrayBuf = await data.arrayBuffer();
+      const buffer = Buffer.from(arrayBuf);
+      try {
+        const cachePath = path.join(getPrimaryMediaDir(), safeFilename);
+        fs.writeFileSync(cachePath, buffer);
+      } catch {}
+      return { exists: true, buffer, mimeType };
+    }
+    } catch (err: any) {
+      console.warn('[MediaService] Supabase download notice:', err?.message || err);
+    }
+  }
+
   const cleanLabel = safeFilename.replace(/\.[a-zA-Z0-9]+$/, '').replace(/[_-]/g, ' ').toUpperCase();
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="420" viewBox="0 0 600 420" fill="none">
     <rect width="600" height="420" rx="20" fill="#0B132B"/>
@@ -152,7 +212,6 @@ export function resolveMedia(filename: string): {
     <circle cx="275" cy="150" r="12" stroke="#38BDF8" stroke-width="2.5" fill="none"/>
     <circle cx="325" cy="150" r="12" stroke="#38BDF8" stroke-width="2.5" fill="none"/>
     <circle cx="300" cy="135" r="7" fill="#10B981"/>
-    
     <text x="300" y="225" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="19" font-weight="900" fill="#FFFFFF" text-anchor="middle" letter-spacing="0.5">
       INDOFLEET AIRFRAME INSPECTION PROOF
     </text>
@@ -173,4 +232,8 @@ export function resolveMedia(filename: string): {
     mimeType: 'image/svg+xml',
     svgContent: svg
   };
+}
+
+export function resolveMedia(filename: string) {
+  return resolveMediaAsync(filename);
 }

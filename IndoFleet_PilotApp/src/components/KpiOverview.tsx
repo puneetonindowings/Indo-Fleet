@@ -46,7 +46,7 @@ export const KpiOverview: React.FC<KpiOverviewProps> = ({ kpis, inTransitCount }
         <View style={[styles.card, styles.cardToday]}>
           <View style={styles.cardHeader}>
             <Calendar size={14} color="#0D9488" />
-            <Text style={[styles.cardTitle, { color: '#0D9488' }]}>TODAY'S DELIVERY</Text>
+            <Text style={[styles.cardTitle, { color: '#0D9488' }]}>TODAY&apos;S DELIVERY</Text>
           </View>
           <Text style={styles.cardBigNumber}>{kpis.todays_delivered}</Text>
           <Text style={styles.cardSub}>Completed Today</Text>

@@ -45,7 +45,8 @@ import { createRateLimiter } from '../middleware/rateLimiter.js';
 import { apiCache } from '../utils/cache.js';
 import { getClientDetails } from '../utils/clientInfo.js';
 import { geocodeAddress, getRoadRoute, checkRouteDeviation } from '../geocodingService.js';
-import { saveMedia, resolveMedia } from '../services/mediaService.js';
+import { saveMedia, resolveMediaAsync } from '../services/mediaService.js';
+import { broadcastTrackingEvent } from '../services/realtimeTracking.js';
 
 function calculateAerialDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371;
@@ -5856,6 +5857,20 @@ router.post('/pilot/update-location', async (req, res) => {
       status: updatedOrder.status || 'in-flight'
     });
 
+    broadcastTrackingEvent({
+      type: 'gps_update',
+      orderId: String(order.id),
+      payload: {
+        latitude: liveLocation.lat,
+        longitude: liveLocation.lng,
+        speed_kmh: liveLocation.speed_kmh,
+        heading_deg: liveLocation.heading_deg,
+        battery_pct: liveLocation.battery_pct,
+        is_off_route: isOffRoute,
+        status: updatedOrder.status || 'in-flight'
+      }
+    });
+
     if (needsPlannedRoute || needsReroute) {
       scheduleOrderRouteRefresh(
         String(order.id),
@@ -5961,6 +5976,17 @@ router.post('/pilot/sos-emergency', async (req, res) => {
         ? (notes || 'SOS emergency audio feed recorded')
         : `${notes || 'SOS emergency triggered'} (GPS fix unavailable at trigger time — call driver immediately!)`
     }).catch((err) => console.error('[mail] SOS email alert error:', err));
+
+    broadcastTrackingEvent({
+      type: 'sos_alert',
+      payload: {
+        id: sosEvent.id,
+        pilot_name: sosEvent.pilot_name,
+        latitude: sosEvent.latitude,
+        longitude: sosEvent.longitude,
+        status: sosEvent.status
+      }
+    });
 
     res.json({
       success: true,
@@ -6636,7 +6662,25 @@ router.get('/download-apk', (req, res) => {
   return res.redirect(activeAppRelease.android_url);
 });
 
+let appReleaseLoadedFromDb = false;
+
+async function syncAppReleaseFromDb() {
+  if (appReleaseLoadedFromDb || !supabase) return;
+  try {
+    const { data, error } = await supabase
+      .from('app_settings')
+      .select('value')
+      .eq('key', 'pilot_app_release')
+      .maybeSingle();
+    if (!error && data?.value && typeof data.value === 'object') {
+      activeAppRelease = { ...activeAppRelease, ...(data.value as any) };
+      appReleaseLoadedFromDb = true;
+    }
+  } catch {}
+}
+
 router.get('/app-release', async (req, res) => {
+  await syncAppReleaseFromDb();
   res.json({
     success: true,
     release: activeAppRelease
@@ -6658,6 +6702,14 @@ router.post('/app-release', async (req, res) => {
       fs.mkdirSync(path.dirname(APP_RELEASE_FILE), { recursive: true });
       fs.writeFileSync(APP_RELEASE_FILE, JSON.stringify(activeAppRelease, null, 2), 'utf-8');
     } catch {}
+    if (supabase) {
+      try {
+        await supabase
+          .from('app_settings')
+          .upsert({ key: 'pilot_app_release', value: activeAppRelease, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+        appReleaseLoadedFromDb = true;
+      } catch {}
+    }
 
     let notifiedCount = 0;
     if (notify_partners) {
@@ -6697,16 +6749,21 @@ router.post('/app-release', async (req, res) => {
   }
 });
 
-router.get('/media/:filename', (req, res) => {
+router.get('/media/:filename', async (req, res) => {
   try {
     const filename = req.params.filename;
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Access-Control-Allow-Origin', '*');
-    const media = resolveMedia(filename);
+    const media = await resolveMediaAsync(filename);
     if (media.exists && media.filePath) {
       res.setHeader('Content-Type', media.mimeType);
       res.setHeader('Cache-Control', 'public, max-age=86400');
       return res.sendFile(media.filePath);
+    }
+    if (media.exists && media.buffer) {
+      res.setHeader('Content-Type', media.mimeType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.status(200).send(media.buffer);
     }
     if (media.svgContent) {
       res.setHeader('Content-Type', 'image/svg+xml');
@@ -7638,6 +7695,20 @@ router.post('/trips/:tripId/update-location', async (req, res) => {
       res.status(409).json({ success: false, error: 'A newer GPS fix has already been recorded for this trip.' });
       return;
     }
+
+    broadcastTrackingEvent({
+      type: 'trip_update',
+      orderId: result.trip?.order_id,
+      tripId: req.params.tripId,
+      payload: {
+        latitude: lat,
+        longitude: lng,
+        speed_kmh: result.trip?.speed_kmh ?? 0,
+        heading_deg: result.trip?.heading_deg ?? 0,
+        battery_pct: result.trip?.battery_pct ?? 95,
+        status: result.trip?.status || 'in-transit'
+      }
+    });
 
     res.json({
       success: true,
