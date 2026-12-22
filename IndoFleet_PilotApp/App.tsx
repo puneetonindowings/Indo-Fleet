@@ -384,7 +384,7 @@ function MainApp() {
         if (profile.must_change_password) {
           setMustChangePassword(true);
         }
-        loadDashboardData(profile.id).catch((err) => console.log('Dashboard load deferred error:', err?.message));
+        loadDashboardData(profile.id, profile.role).catch((err) => console.log('Dashboard load deferred error:', err?.message));
         fetchInitialLocation().catch(() => {});
       }
     } catch (err) {
@@ -470,10 +470,13 @@ function MainApp() {
     setServerConnected(health.ok);
   };
 
-  const loadDashboardData = async (pilotId?: string) => {
+  const isDepotRole = (role?: string) => ['admin', 'dispatcher', 'fleet_manager'].includes(String(role || '').toLowerCase());
+
+  const loadDashboardData = async (pilotId?: string, roleOverride?: string) => {
+    const effectiveDepotMode = isDepotRole(roleOverride ?? currentUser?.role);
     try {
       setRefreshing(true);
-      const data = await fetchPilotDashboard(isDepotQcUser ? undefined : (pilotId || currentUser?.id));
+      const data = await fetchPilotDashboard(effectiveDepotMode ? undefined : (pilotId || currentUser?.id));
       if (data.kpis) setKpis(data.kpis);
       if (data.chart_data) setChartData(data.chart_data);
       if (Array.isArray(data.active_orders)) {
@@ -501,7 +504,7 @@ function MainApp() {
           if (updated) setSelectedOrder(updated);
         }
       }
-      if (!isDepotQcUser) {
+      if (!effectiveDepotMode) {
         if (Array.isArray(data.history_orders)) {
           setHistoryOrders(data.history_orders);
         } else {
@@ -632,7 +635,7 @@ function MainApp() {
       setMustChangePassword(true);
     } else {
       setMustChangePassword(false);
-      loadDashboardData(user.id).catch((err) => console.log('Dashboard load notice:', err?.message));
+      loadDashboardData(user.id, user.role).catch((err) => console.log('Dashboard load notice:', err?.message));
     }
     fetchInitialLocation().catch(() => {});
   };
