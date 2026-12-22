@@ -63,7 +63,20 @@ const router = Router();
 const authLimiter = createRateLimiter(15 * 60 * 1000, 15, 'Too many login attempts. Please wait 15 minutes before retrying.');
 const otpLimiter = createRateLimiter(15 * 60 * 1000, 10, 'Too many OTP requests. Please wait 15 minutes before requesting a new code.');
 const supportLimiter = createRateLimiter(15 * 60 * 1000, 15, 'Too many support requests. Please wait before submitting again.');
+const chatbotLimiter = createRateLimiter(15 * 60 * 1000, 25, 'Too many assistant requests. Please wait a few minutes before retrying.');
 const geoLimiter = createRateLimiter(60 * 1000, 60, 'Too many map lookup requests. Please wait a moment and retry.');
+
+const DISPOSABLE_EMAIL_DOMAINS = new Set([
+  'mailinator.com', 'tempmail.com', 'temp-mail.org', '10minutemail.com',
+  'guerrillamail.com', 'yopmail.com', 'trashmail.com', 'throwawaymail.com',
+  'fakeinbox.com', 'getnada.com', 'dispostable.com', 'sharklasers.com'
+]);
+
+function isDisposableEmail(email?: string): boolean {
+  if (!email || !email.includes('@')) return false;
+  const domain = email.split('@')[1]?.toLowerCase().trim() || '';
+  return DISPOSABLE_EMAIL_DOMAINS.has(domain);
+}
 
 function asyncHandler(handler: any) {
   return (req: any, res: any, next: any) => Promise.resolve(handler(req, res, next)).catch(next);
@@ -544,6 +557,11 @@ router.post('/auth/send-otp', otpLimiter, async (req, res) => {
   const isEmail = Boolean(email && email.includes('@') && !phone);
   const cleanEmail = email?.toLowerCase().trim();
   const cleanPhone = phone ? phone.replace(/[^0-9]/g, '').slice(-10) : '';
+
+  if (cleanEmail && isDisposableEmail(cleanEmail)) {
+    res.status(400).json({ error: 'Disposable or temporary email addresses are not permitted.' });
+    return;
+  }
 
   if (!isEmail && cleanPhone.length < 10) {
     res.status(400).json({ error: 'Please enter a valid 10-digit mobile number or email address' });
@@ -4191,13 +4209,50 @@ router.delete('/feedbacks/:id', async (req, res) => {
   }
 });
 
-router.post('/chatbot/track-by-id', async (req, res) => {
+let chatbotEnabled = true;
+
+async function isChatbotEnabled(): Promise<boolean> {
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('app_settings')
+        .select('value')
+        .eq('key', 'chatbot_enabled')
+        .maybeSingle();
+      if (!error && data?.value && typeof (data.value as any).enabled === 'boolean') {
+        chatbotEnabled = (data.value as any).enabled;
+      }
+    } catch {}
+  }
+  return chatbotEnabled;
+}
+
+router.post('/admin/chatbot-toggle', async (req, res) => {
+  const admin = await requireAdmin(req, res);
+  if (!admin) return;
+  const enabled = typeof req.body?.enabled === 'boolean' ? req.body.enabled : !chatbotEnabled;
+  chatbotEnabled = enabled;
+  if (supabase) {
+    try {
+      await supabase
+        .from('app_settings')
+        .upsert({ key: 'chatbot_enabled', value: { enabled }, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+    } catch {}
+  }
+  res.json({ success: true, chatbot_enabled: chatbotEnabled, message: `Assistant ${chatbotEnabled ? 'enabled' : 'paused (kill-switch active)'}.` });
+});
+
+router.post('/chatbot/track-by-id', chatbotLimiter, async (req, res) => {
   try {
+    if (!(await isChatbotEnabled())) {
+      res.status(503).json({ success: false, message: 'Automated assistant is temporarily paused by Operations Admin.' });
+      return;
+    }
     const { order_id, customer_name, verification_name, name: altName } = req.body;
     const providedName = (customer_name || verification_name || altName || '').trim();
 
-    if (!order_id) {
-      res.status(400).json({ success: false, message: 'Order ID is required' });
+    if (!order_id || typeof order_id !== 'string' || order_id.trim().length > 120 || providedName.length > 120) {
+      res.status(400).json({ success: false, message: 'Valid Order ID (max 120 chars) is required' });
       return;
     }
 
@@ -4333,8 +4388,12 @@ router.post('/chatbot/track-by-id', async (req, res) => {
   }
 });
 
-router.post('/chatbot/request-id-otp', async (req, res) => {
+router.post('/chatbot/request-id-otp', chatbotLimiter, async (req, res) => {
   try {
+    if (!(await isChatbotEnabled())) {
+      res.status(503).json({ success: false, message: 'Automated assistant is temporarily paused by Operations Admin.' });
+      return;
+    }
     const { identifier } = req.body;
     if (!identifier || !identifier.trim()) {
       res.status(400).json({ success: false, message: 'Mobile number or Email address is required.' });
@@ -4394,8 +4453,12 @@ router.post('/chatbot/request-id-otp', async (req, res) => {
   }
 });
 
-router.post('/chatbot/verify-id-otp', async (req, res) => {
+router.post('/chatbot/verify-id-otp', chatbotLimiter, async (req, res) => {
   try {
+    if (!(await isChatbotEnabled())) {
+      res.status(503).json({ success: false, message: 'Automated assistant is temporarily paused by Operations Admin.' });
+      return;
+    }
     const { identifier, otp } = req.body;
     if (!identifier || !otp) {
       res.status(400).json({ success: false, message: 'Identifier and verification OTP are required.' });
@@ -4496,6 +4559,10 @@ router.post('/chatbot/verify-id-otp', async (req, res) => {
 
 router.post('/chatbot/lookup-order', authLimiter, async (req, res) => {
   try {
+    if (!(await isChatbotEnabled())) {
+      res.status(503).json({ success: false, message: 'Automated assistant is temporarily paused by Operations Admin.' });
+      return;
+    }
     const { name, phone, email, date } = req.body;
     const cleanName = (name || '').trim().toLowerCase();
     const cleanPhone = (phone || '').replace(/[^0-9]/g, '').slice(-10);

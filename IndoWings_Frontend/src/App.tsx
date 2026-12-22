@@ -61,7 +61,7 @@ const getInitialPage = (): Page => {
   if (p.includes('/docs') || p.includes('/documentation')) return 'docs';
   if (p.includes('/company')) return 'company';
   if (p.includes('/feedback')) return 'feedback';
-  if (p.includes('/legal') || p.includes('/privacy') || p.includes('/terms') || p.includes('/security-disclosure') || p.includes('/data-protection')) return 'legal';
+  if (p.includes('/legal') || p.includes('/privacy') || p.includes('/terms') || p.includes('/cookies') || p.includes('/refund-policy') || p.includes('/shipping-policy') || p.includes('/grievance') || p.includes('/aup') || p.includes('/acceptable-use') || p.includes('/security-disclosure') || p.includes('/data-protection')) return 'legal';
   if (p.includes('/support') || p.includes('/guide') || p.includes('/fix')) return 'support';
   if (p.includes('/404') || p.includes('/not-found')) return '404';
   if (p === '/' || p === '') return 'home';
@@ -145,6 +145,21 @@ export const App: React.FC = () => {
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
   const [selectedDroneForDemo, setSelectedDroneForDemo] = useState<string | undefined>(undefined);
   const [currentPage, setCurrentPage] = useState<Page>(getInitialPage);
+
+  const [cookieConsent, setCookieConsent] = useState<'all' | 'essential' | null>(() => {
+    try {
+      const saved = localStorage.getItem('iw_cookie_consent_v1');
+      if (saved === 'all' || saved === 'essential') return saved;
+    } catch {}
+    return null;
+  });
+
+  const handleCookieChoice = (choice: 'all' | 'essential') => {
+    try {
+      localStorage.setItem('iw_cookie_consent_v1', choice);
+    } catch {}
+    setCookieConsent(choice);
+  };
 
   useEffect(() => {
     const token = localStorage.getItem('iw_delivery_token');
@@ -368,7 +383,25 @@ export const App: React.FC = () => {
           ) : currentPage === 'feedback' ? (
             <FeedbackPage onNavigate={handleNavigate} currentUser={deliveryUser} />
           ) : currentPage === 'legal' ? (
-            <LegalPage onNavigate={handleNavigate} section={window.location.hash.replace('#', '') || undefined} />
+            <LegalPage
+              onNavigate={handleNavigate}
+              section={
+                window.location.hash.replace('#', '') ||
+                (window.location.pathname.includes('/privacy')
+                  ? 'privacy'
+                  : window.location.pathname.includes('/terms')
+                    ? 'terms'
+                    : window.location.pathname.includes('/cookies')
+                      ? 'cookies'
+                      : window.location.pathname.includes('/refund') || window.location.pathname.includes('/shipping')
+                        ? 'refund-shipping'
+                        : window.location.pathname.includes('/grievance')
+                          ? 'grievance'
+                          : (window.location.pathname.includes('/aup') || window.location.pathname.includes('/acceptable-use'))
+                            ? 'aup-ai'
+                            : undefined)
+              }
+            />
           ) : currentPage === '404' ? (
             <NotFoundPage onNavigate={handleNavigate} />
           ) : (
@@ -386,6 +419,40 @@ export const App: React.FC = () => {
 
       <CommandCenterModal isOpen={isCommandCenterOpen} onClose={() => setIsCommandCenterOpen(false)} currentUser={currentUser} onLoginSuccess={handleLoginSuccess} onLogout={handleLogout} />
       <DemoBookingModal isOpen={isDemoModalOpen} onClose={() => setIsDemoModalOpen(false)} preselectedDrone={selectedDroneForDemo} />
+
+      {cookieConsent === null && (
+        <div className="fixed bottom-4 left-4 right-4 sm:right-auto sm:max-w-md z-[110] bg-slate-900/95 backdrop-blur-md text-white border border-white/15 rounded-2xl p-4 shadow-2xl">
+          <p className="text-xs font-bold text-white">Cookies &amp; Privacy Notice (DPDP Act 2023)</p>
+          <p className="text-[11px] text-slate-300 mt-1 leading-relaxed">
+            We use essential session storage for login/order tracking and optional analytics to improve performance.{' '}
+            <a
+              href="/legal#cookies"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNavigate('legal');
+                window.history.pushState({}, '', '/legal#cookies');
+              }}
+              className="text-purple-300 underline hover:text-white font-semibold"
+            >
+              Read Cookie &amp; Privacy Policy
+            </a>
+          </p>
+          <div className="flex items-center gap-2 mt-3">
+            <button
+              onClick={() => handleCookieChoice('all')}
+              className="px-3.5 py-1.5 rounded-xl bg-[#5a00b8] hover:bg-[#480094] text-white text-[11px] font-bold cursor-pointer"
+            >
+              Accept All
+            </button>
+            <button
+              onClick={() => handleCookieChoice('essential')}
+              className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 text-[11px] font-bold cursor-pointer"
+            >
+              Essential Only
+            </button>
+          </div>
+        </div>
+      )}
       <Chatbot onNavigate={handleNavigate} />
       <SpeedInsights />
       <Analytics />

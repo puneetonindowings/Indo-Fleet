@@ -1162,6 +1162,7 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
                   <input
                     ref={inputRef}
                     type="text"
+                    maxLength={500}
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     placeholder={placeholder}
@@ -1178,6 +1179,9 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
                   <Send className="h-4 w-4" />
                 </button>
               </form>
+              <div className="shrink-0 bg-slate-50 border-t border-slate-100 px-3 py-1.5 text-[10px] text-slate-500 text-center">
+                Automated assistant — verify critical details in your dashboard. Misuse &amp; impersonation prohibited.
+              </div>
             </>
           )}
         </div>

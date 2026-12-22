@@ -240,8 +240,24 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, currentUser }) => {
           </div>
         </div>
 
+        {/* Compliance & Legal Links */}
+        <div className="pt-6 border-t border-white/[0.08] flex flex-wrap items-center justify-center lg:justify-between gap-3 text-[12.5px] text-slate-300 pb-4">
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+            <a href="/legal#privacy" onClick={navTo('legal', '/legal', 'privacy')} className="hover:text-purple-400 transition-colors">Privacy Policy</a>
+            <a href="/legal#terms" onClick={navTo('legal', '/legal', 'terms')} className="hover:text-purple-400 transition-colors">Terms &amp; Conditions</a>
+            <a href="/legal#cookies" onClick={navTo('legal', '/legal', 'cookies')} className="hover:text-purple-400 transition-colors">Cookie Notice</a>
+            <a href="/legal#refund-shipping" onClick={navTo('legal', '/legal', 'refund-shipping')} className="hover:text-purple-400 transition-colors">Refund &amp; Shipping</a>
+            <a href="/legal#grievance" onClick={navTo('legal', '/legal', 'grievance')} className="hover:text-purple-400 transition-colors">Grievance Officer</a>
+            <a href="/legal#aup-ai" onClick={navTo('legal', '/legal', 'aup-ai')} className="hover:text-purple-400 transition-colors">Acceptable Use &amp; AI</a>
+            <a href="/legal#data-protection" onClick={navTo('legal', '/legal', 'data-protection')} className="hover:text-purple-400 transition-colors">DPDP &amp; IT Act</a>
+          </div>
+          <span className="text-[11px] text-slate-400">
+            IT Act 2000 &bull; DPDP Act 2023 &bull; E-Commerce Rules 2020 Compliant
+          </span>
+        </div>
+
         {/* Footer Bottom Strip */}
-        <div className="pt-6 border-t border-white/[0.08] flex flex-col lg:flex-row items-center justify-between text-[13px] text-slate-400 gap-4">
+        <div className="pt-5 border-t border-white/[0.06] flex flex-col lg:flex-row items-center justify-between text-[13px] text-slate-400 gap-4">
           <p>Copyright &copy; 2026 IndoFleet UAV Systems. All rights reserved.</p>
 
           <div className="flex flex-wrap items-center justify-center lg:justify-end gap-2.5 sm:gap-3 text-[12.5px] sm:text-[13px] text-slate-300">

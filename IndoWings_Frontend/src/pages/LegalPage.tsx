@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { Shield, Lock, FileText, Database } from "lucide-react";
+import { Shield, Lock, FileText, Database, Cookie, Truck, Scale } from "lucide-react";
 
 interface LegalPageProps {
   onNavigate?: (page: string) => void;
@@ -8,9 +8,13 @@ interface LegalPageProps {
 
 const SECTIONS = [
   { id: "privacy", icon: Lock, label: "Privacy Policy" },
-  { id: "terms", icon: FileText, label: "Terms of Use" },
+  { id: "terms", icon: FileText, label: "Terms & IP" },
+  { id: "cookies", icon: Cookie, label: "Cookie & Tracking" },
+  { id: "refund-shipping", icon: Truck, label: "Refund & Shipping" },
+  { id: "grievance", icon: Scale, label: "Grievance Officer" },
+  { id: "aup-ai", icon: Shield, label: "Acceptable Use & AI" },
   { id: "security", icon: Shield, label: "Security Disclosure" },
-  { id: "data-protection", icon: Database, label: "Data Protection" },
+  { id: "data-protection", icon: Database, label: "DPDP & IT Rules" },
 ];
 
 export const LegalPage: React.FC<LegalPageProps> = ({ section }) => {
@@ -77,7 +81,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ section }) => {
               <h3 className="text-base font-black text-[#171222] mb-2">2. How We Use Your Data</h3>
               <ul className="list-disc pl-5 space-y-1">
                 <li>To dispatch and track autonomous drone deliveries to your address</li>
-                <li>To send SMS/email delivery status updates and OTP verification</li>
+                <li>To send email delivery status updates and email OTP verification</li>
                 <li>To manage corporate order invoicing and dispatch tracking</li>
                 <li>To improve UAV flight corridor optimisation and delivery accuracy</li>
                 <li>To comply with DGCA Drone Rules 2021 flight log requirements</li>
@@ -87,9 +91,9 @@ export const LegalPage: React.FC<LegalPageProps> = ({ section }) => {
               <h3 className="text-base font-black text-[#171222] mb-2">3. Data Sharing</h3>
               <p>We do <strong>not</strong> sell your personal data. We share data only with:</p>
               <ul className="list-disc pl-5 mt-2 space-y-1">
-                <li><strong>Firebase & Resend:</strong> SMS/Email notifications and OTP delivery</li>
-                <li><strong>Supabase:</strong> Secure cloud database storage</li>
-                <li><strong>DGCA:</strong> Flight logs as mandated by Indian aviation law</li>
+                <li><strong>Firebase &amp; Resend / SMTP:</strong> Push notifications, email notifications, and OTP delivery</li>
+                <li><strong>Supabase:</strong> Encrypted cloud database and media storage</li>
+                <li><strong>DGCA / Statutory Authorities:</strong> Flight logs or lawful requests under Indian aviation &amp; IT laws</li>
               </ul>
             </div>
             <div>
@@ -145,8 +149,108 @@ export const LegalPage: React.FC<LegalPageProps> = ({ section }) => {
               <p>Orders can be cancelled before UAV dispatch for a full refund. Once the drone is in flight, cancellation is not possible. Refunds for failed deliveries are processed within 5-7 business days.</p>
             </div>
             <div>
-              <h3 className="text-base font-black text-[#171222] mb-2">6. Service Availability</h3>
-              <p>Services operate in DGCA-approved air corridors only. IndoFleet reserves the right to suspend service in any zone without notice if required by regulatory authorities or safety concerns.</p>
+              <h3 className="text-base font-black text-[#171222] mb-2">6. Service Availability, IP Rights &amp; Jurisdiction</h3>
+              <p>Services operate in DGCA-approved air corridors only. All platform software, logos, trademarks, and content belong to IndoFleet Technologies / IndoWings and are protected under Indian Copyright and Trademark laws; unauthorized copying or scraping is prohibited. These terms are governed by Indian law with exclusive jurisdiction of courts in Gautam Buddha Nagar / Delhi-NCR, India.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="cookies" className="scroll-mt-24">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center"><Cookie className="w-5 h-5" /></div>
+            <div>
+              <h2 className="text-2xl font-black text-[#171222]">Cookie &amp; Tracking Notice</h2>
+              <p className="text-xs text-slate-400 mt-0.5">Last updated: December 2026</p>
+            </div>
+          </div>
+          <div className="bg-white rounded-3xl border border-slate-200 p-7 sm:p-10 space-y-6 text-sm text-slate-600 leading-relaxed">
+            <div>
+              <h3 className="text-base font-black text-[#171222] mb-2">1. Essential Storage &amp; Session Tokens</h3>
+              <p>We use browser localStorage strictly for authentication sessions (<code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">iw_delivery_token</code>), user role state, and your cookie consent preference. These are required for secure login and order tracking.</p>
+            </div>
+            <div>
+              <h3 className="text-base font-black text-[#171222] mb-2">2. Performance &amp; Analytics</h3>
+              <p>With your consent, we use Vercel Web Analytics and Speed Insights to measure page load performance and reliability without selling personal data or serving third-party ad trackers.</p>
+            </div>
+            <div>
+              <h3 className="text-base font-black text-[#171222] mb-2">3. Managing Your Choice &amp; Opt-Out</h3>
+              <p>You can choose <strong>Essential Only</strong> or <strong>Accept All</strong> from the consent banner, or reset your preference anytime in browser site settings / clearing <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">iw_cookie_consent_v1</code>.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="refund-shipping" className="scroll-mt-24">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="w-10 h-10 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center"><Truck className="w-5 h-5" /></div>
+            <div>
+              <h2 className="text-2xl font-black text-[#171222]">Refund, Return &amp; Shipping Policy</h2>
+              <p className="text-xs text-slate-400 mt-0.5">Consumer Protection (E-Commerce) Rules, 2020 Compliant</p>
+            </div>
+          </div>
+          <div className="bg-white rounded-3xl border border-slate-200 p-7 sm:p-10 space-y-6 text-sm text-slate-600 leading-relaxed">
+            <div>
+              <h3 className="text-base font-black text-[#171222] mb-2">1. Dispatch &amp; Shipping</h3>
+              <p>Orders booked on the IndoFleet portal are inspected at the Central Warehouse Hub (Noida Sector 62), assigned a verified fleet unit/driver, and tracked live with email OTP handover verification.</p>
+            </div>
+            <div>
+              <h3 className="text-base font-black text-[#171222] mb-2">2. Cancellation &amp; Return</h3>
+              <p>Bookings may be cancelled prior to dispatch/in-transit handover directly from your Order History / Track Order view. Once airframe/vehicle transit has started, cancellations are subject to operational review. Damaged or defective units flagged during delivery inspection are eligible for immediate RMA replacement.</p>
+            </div>
+            <div>
+              <h3 className="text-base font-black text-[#171222] mb-2">3. Refund Timeline</h3>
+              <p>Approved refunds or credit adjustments for eligible cancelled or undelivered bookings are processed within 5–7 business days to the original corporate account/mode.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="grievance" className="scroll-mt-24">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center"><Scale className="w-5 h-5" /></div>
+            <div>
+              <h2 className="text-2xl font-black text-[#171222]">Grievance Officer &amp; Takedown Redressal</h2>
+              <p className="text-xs text-slate-400 mt-0.5">IT Act, 2000 &bull; IT Rules &bull; E-Commerce Rules, 2020</p>
+            </div>
+          </div>
+          <div className="bg-white rounded-3xl border border-slate-200 p-7 sm:p-10 space-y-6 text-sm text-slate-600 leading-relaxed">
+            <p>In accordance with the Information Technology Act, 2000, IT Rules, DPDP Act 2023, and Consumer Protection (E-Commerce) Rules, 2020, users may contact our Grievance Officer for complaints, data/privacy requests, or unlawful content takedown notices:</p>
+            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+              <p className="font-bold text-[#171222]">Grievance Officer — IndoFleet / IndoWings Operations</p>
+              <p>Office: Central Operations Plant, Sector 62, Noida, Uttar Pradesh, India</p>
+              <p>Email: <a href="mailto:connect@indowings.com" className="text-purple-600 hover:underline font-semibold">connect@indowings.com</a> / <a href="mailto:support@indowfleet.com" className="text-purple-600 hover:underline font-semibold">support@indowfleet.com</a></p>
+              <p>Phone: <a href="tel:+917669478937" className="text-purple-600 hover:underline font-semibold">+91 7669478937</a> (Toll-Free: 1800 572 7363)</p>
+              <p className="text-xs text-slate-500 pt-1">Acknowledgment within 24–48 hours; resolution within 15 days (2-hour urgent takedown for non-consensual intimate deepfakes; 3-hour compliance for court/government orders).</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="aup-ai" className="scroll-mt-24">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="w-10 h-10 rounded-xl bg-violet-100 text-violet-700 flex items-center justify-center"><Shield className="w-5 h-5" /></div>
+            <div>
+              <h2 className="text-2xl font-black text-[#171222]">Acceptable Use Policy &amp; AI Compliance</h2>
+              <p className="text-xs text-slate-400 mt-0.5">IT Rules (2026) &bull; DPDP Act 2023 &bull; CERT-In 180-Day Logging</p>
+            </div>
+          </div>
+          <div className="bg-white rounded-3xl border border-slate-200 p-7 sm:p-10 space-y-6 text-sm text-slate-600 leading-relaxed">
+            <div>
+              <h3 className="text-base font-black text-[#171222] mb-2">1. Automated Assistant Disclaimer (No Warranty)</h3>
+              <p>The IndoFleet support &amp; tracking assistant provides automated order/fleet guidance only. Responses are provided &ldquo;as-is&rdquo; without warranty and may occasionally be incomplete; always verify critical dispatch or legal records in your dashboard.</p>
+            </div>
+            <div>
+              <h3 className="text-base font-black text-[#171222] mb-2">2. Prohibited Uses</h3>
+              <ul className="list-disc pl-5 space-y-1">
+                <li>Deepfakes, non-consensual intimate imagery, impersonation, or synthetic fraud</li>
+                <li>Hate speech, CSAM, unlawful content, copyright/trademark infringement, or spam</li>
+                <li>Prompt injection, SQL/XSS injection, automated scraping, or bypassing rate limits</li>
+              </ul>
+            </div>
+            <div>
+              <h3 className="text-base font-black text-[#171222] mb-2">3. AI Labelling, Training Opt-In &amp; Audit Logs</h3>
+              <ul className="list-disc pl-5 space-y-1">
+                <li>Any synthetic or AI-generated media published on the platform is clearly labelled in accordance with amended IT Rules (2026).</li>
+                <li>IndoFleet does <strong>not</strong> train third-party AI/LLM models on customer prompts or order files without explicit opt-in consent.</li>
+                <li>Security and abuse audit logs (timestamps, IP, user ID — without plaintext secrets) are retained for 180 days per CERT-In directions, with quarterly compliance reminders to active users.</li>
+              </ul>
             </div>
           </div>
         </section>
@@ -167,7 +271,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ section }) => {
                 <li>All API communications use HTTPS/TLS 1.3 encryption</li>
                 <li>User authentication uses JWT tokens</li>
                 <li>OTP-based phone verification for all account logins</li>
-                <li>Passwords are never stored — authentication is OTP-only</li>
+                <li>Passwords are salted and hashed with scrypt alongside email OTP verification</li>
                 <li>Enterprise orders follow pre-authorized corporate dispatch protocols</li>
               </ul>
             </div>
@@ -208,10 +312,10 @@ export const LegalPage: React.FC<LegalPageProps> = ({ section }) => {
             <div>
               <h3 className="text-base font-black text-[#171222] mb-2">1. Compliance Framework</h3>
               <ul className="list-disc pl-5 space-y-1">
-                <li>India Digital Personal Data Protection Act (DPDPA) 2023</li>
-                <li>IT Act 2000 and IT (Amendment) Act 2008</li>
+                <li>India Digital Personal Data Protection (DPDP) Act, 2023 &amp; Rules (2025)</li>
+                <li>IT Act, 2000, IT (Amendment) Act, 2008 &amp; IT Rules (2011 SPDI / Intermediary Rules)</li>
+                <li>Consumer Protection (E-Commerce) Rules, 2020</li>
                 <li>DGCA Drone Rules 2021 — flight log retention mandates</li>
-                <li>RBI guidelines for payment data handling</li>
               </ul>
             </div>
             <div>
