@@ -513,7 +513,11 @@ function MainApp() {
         // Non-blocking: keeps dashboard functional if multi-trip migration is not applied yet
       }
     } catch (err: any) {
-      console.log('Dashboard load error:', err.message);
+      const msg = String(err?.message || '');
+      console.log('Dashboard load error:', msg);
+      if (/active session|invalid or expired|authentication required|unauthorized|401/i.test(msg)) {
+        await handleLogout();
+      }
     } finally {
       setRefreshing(false);
     }
