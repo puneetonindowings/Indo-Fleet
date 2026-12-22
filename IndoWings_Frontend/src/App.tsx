@@ -87,6 +87,57 @@ const isTokenValid = (token: string | null): boolean => {
   }
 };
 
+class PageErrorBoundary extends React.Component<
+  { resetKey: string; onGoHome: () => void; children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { resetKey: string; onGoHome: () => void; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Unexpected rendering error' };
+  }
+
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, message: '' });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-[60vh] flex items-center justify-center px-4 py-16">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-6 text-center shadow-sm space-y-4">
+            <h2 className="text-lg font-black text-slate-900">Something went wrong loading this view</h2>
+            <p className="text-xs text-slate-500">{this.state.message}</p>
+            <div className="flex items-center justify-center gap-2 pt-2">
+              <button
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-xl bg-[#5a00b8] text-white text-xs font-bold cursor-pointer"
+              >
+                Reload Page
+              </button>
+              <button
+                onClick={() => {
+                  this.setState({ hasError: false, message: '' });
+                  this.props.onGoHome();
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Go Home
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [deliveryUser, setDeliveryUser] = useState<DeliveryUser | null>(null);
@@ -257,6 +308,7 @@ export const App: React.FC = () => {
       )}
 
       <main className="flex-1 w-full max-w-full min-w-0">
+        <PageErrorBoundary resetKey={currentPage} onGoHome={() => { handleNavigate('home'); window.history.pushState({}, '', '/'); }}>
         <React.Suspense fallback={
           <div className="min-h-[70vh] flex flex-col items-center justify-center gap-3">
             <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
@@ -325,6 +377,7 @@ export const App: React.FC = () => {
             </>
           )}
         </React.Suspense>
+        </PageErrorBoundary>
       </main>
 
       {currentPage !== 'login' && (
