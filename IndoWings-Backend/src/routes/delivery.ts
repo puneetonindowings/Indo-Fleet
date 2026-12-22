@@ -1568,6 +1568,8 @@ router.get('/admin/password-reset-requests', async (req, res) => {
 });
 
 router.get('/drones', async (req, res) => {
+  const operator = await requireDeliveryOperator(req, res);
+  if (!operator) return;
   const fleet = await fileDB.getFleet();
   res.json({ drones: fleet, count: fleet.length });
 });
@@ -3247,6 +3249,8 @@ router.post('/orders/:id/cancel', async (req, res) => {
 });
 
 router.get('/fleet', async (req, res) => {
+  const operator = await requireDeliveryOperator(req, res);
+  if (!operator) return;
   const payload = await apiCache.getOrSet('delivery:fleet:synced', 5000, async () => {
     const fleet = await fileDB.getFleet();
     const orders = await fileDB.getOrders();
@@ -3365,6 +3369,8 @@ router.post('/fleet', async (req, res) => {
 });
 
 router.get('/analytics', async (req, res) => {
+  const operator = await requireDeliveryOperator(req, res);
+  if (!operator) return;
   try {
     const from = typeof req.query.from === 'string' ? req.query.from : undefined;
     const to = typeof req.query.to === 'string' ? req.query.to : undefined;

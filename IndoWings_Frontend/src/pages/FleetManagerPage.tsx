@@ -176,7 +176,7 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
     try {
       setRefreshing(true);
       const [dronesRes, pilotsRes, ordersRes, ticketsRes, inspectionsRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/api/delivery/drones`),
+        fetch(`${API_BASE_URL}/api/delivery/drones`, { headers: getHeaders() }),
         fetch(`${API_BASE_URL}/api/delivery/delivery-agents`, { headers: getHeaders() }).catch(() => null),
         fetch(`${API_BASE_URL}/api/delivery/orders`, { headers: getHeaders() }).catch(() => null),
         fetch(`${API_BASE_URL}/api/delivery/support-tickets`, { headers: getHeaders() }).catch(() => null),
