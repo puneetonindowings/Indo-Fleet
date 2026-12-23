@@ -1,9 +1,3 @@
--- ==============================================================================
--- IndoFleet Multi-Driver / Team Lead (TL) Delivery Trips Migration
--- Safe to re-run (idempotent). Run in Supabase SQL Editor.
--- Backend requires SUPABASE_SERVICE_ROLE_KEY; do not add anon policies.
--- ==============================================================================
-
 create table if not exists public.delivery_trips (
   id text primary key,
   order_id text not null references public.delivery_orders(id) on delete cascade,

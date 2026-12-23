@@ -10,6 +10,7 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  Modal,
 } from 'react-native';
 import {
   User,
@@ -23,6 +24,10 @@ import {
   CheckCircle,
   Eye,
   EyeOff,
+  ChevronRight,
+  Edit3,
+  X,
+  ShieldCheck,
 } from 'lucide-react-native';
 import { UserProfile } from '../types';
 import { updatePilotProfile, changePassword } from '../services/api';
@@ -43,6 +48,8 @@ interface FieldProps {
   secureTextEntry?: boolean;
   disabled?: boolean;
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+  autoComplete?: 'off' | 'new-password' | 'current-password' | 'name' | 'tel';
+  textContentType?: 'none' | 'newPassword' | 'password';
   right?: React.ReactNode;
 }
 
@@ -56,6 +63,8 @@ const Field: React.FC<FieldProps> = ({
   secureTextEntry,
   disabled,
   autoCapitalize,
+  autoComplete = 'off',
+  textContentType = 'none',
   right,
 }) => {
   const [focused, setFocused] = useState(false);
@@ -85,6 +94,8 @@ const Field: React.FC<FieldProps> = ({
             keyboardType={keyboardType}
             secureTextEntry={secureTextEntry}
             autoCapitalize={autoCapitalize}
+            autoComplete={autoComplete}
+            textContentType={textContentType}
             autoCorrect={false}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
@@ -114,6 +125,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
   const displayName = user?.name || 'Delivery Partner';
   const initial = displayName.trim().charAt(0).toUpperCase() || 'D';
@@ -128,6 +141,24 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const lengthOk = newPass.trim().length >= 6;
   const matchOk = confirmPass.length > 0 && newPass === confirmPass;
+  const passwordReady = !!currentPass && lengthOk && matchOk;
+
+  const openEditModal = () => {
+    setName(user?.name || '');
+    setPhone(user?.phone || '');
+    setDlId(user?.dl_id || '');
+    setEmployeeId(user?.employee_id || '');
+    setVehicleId(user?.vehicle_id || '');
+    setEditModalOpen(true);
+  };
+
+  const openPasswordModal = () => {
+    setCurrentPass('');
+    setNewPass('');
+    setConfirmPass('');
+    setShowPass(false);
+    setPasswordModalOpen(true);
+  };
 
   const handleSaveProfile = async () => {
     if (!user) return;
@@ -143,6 +174,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       });
       await setUserProfile(updated);
       onProfileUpdated(updated);
+      setEditModalOpen(false);
       Alert.alert('Profile Saved', 'Your profile details have been updated.');
     } catch (err: any) {
       Alert.alert('Save Failed', err.message || 'Could not update profile.');
@@ -172,6 +204,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       setCurrentPass('');
       setNewPass('');
       setConfirmPass('');
+      setPasswordModalOpen(false);
       Alert.alert('Password Updated', 'Your delivery password has been changed successfully.');
     } catch (err: any) {
       Alert.alert('Password Change Failed', err.message || 'Incorrect current password.');
@@ -191,19 +224,21 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     </TouchableOpacity>
   );
 
-  const passwordReady = !!currentPass && lengthOk && matchOk;
+  const infoRows = [
+    { icon: Phone, label: 'Phone Number', value: user?.phone || 'Not added' },
+    { icon: CreditCard, label: 'Driving License (DL)', value: user?.dl_id || 'Not added' },
+    { icon: BadgeCheck, label: 'Employee Badge ID', value: user?.employee_id || 'Not assigned' },
+    { icon: Truck, label: 'Assigned Vehicle ID', value: user?.vehicle_id || 'Not assigned' },
+    { icon: Building, label: 'Base Station / Hub', value: user?.station || 'Not assigned yet' },
+  ];
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <View style={styles.container}>
       <ScrollView
         contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-
+        {/* IndoFleet Profile Banner */}
         <View style={styles.banner}>
           <View style={styles.avatarCircle}>
             <Text style={styles.avatarInitial}>{initial}</Text>
@@ -232,158 +267,299 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </View>
         </View>
 
-
+        {/* CRAVE-style Grouped Account Details Card */}
         <View style={styles.sectionCard}>
-          <View style={styles.sectionHeader}>
-            <View style={styles.sectionIcon}>
-              <User size={15} color="#3B0080" />
+          <View style={styles.sectionHeaderBetween}>
+            <View style={styles.sectionHeaderLeft}>
+              <View style={styles.sectionIcon}>
+                <User size={15} color="#3B0080" />
+              </View>
+              <Text style={styles.sectionTitle}>Account &amp; Fleet Details</Text>
             </View>
-            <Text style={styles.sectionTitle}>Delivery Details & Vehicle</Text>
+            <TouchableOpacity
+              style={styles.editPillBtn}
+              onPress={openEditModal}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Edit account details"
+            >
+              <Edit3 size={13} color="#3B0080" />
+              <Text style={styles.editPillText}>Edit</Text>
+            </TouchableOpacity>
           </View>
 
-          <Field
-            label="Full Name"
-            icon={User}
-            value={name}
-            onChangeText={setName}
-            placeholder="Your full name"
-            autoCapitalize="words"
-          />
-          <Field
-            label="Registered Phone Number"
-            icon={Phone}
-            value={phone}
-            onChangeText={setPhone}
-            placeholder="+91..."
-            keyboardType="phone-pad"
-          />
-          <Field
-            label="Driving License (DL ID)"
-            icon={CreditCard}
-            value={dlId}
-            onChangeText={setDlId}
-            placeholder="Enter DL Number"
-            autoCapitalize="characters"
-          />
-          <Field
-            label="Employee Badge ID"
-            icon={BadgeCheck}
-            value={employeeId}
-            onChangeText={setEmployeeId}
-            placeholder="Enter Employee ID"
-            autoCapitalize="characters"
-          />
-          <Field
-            label="Assigned Vehicle ID"
-            icon={Truck}
-            value={vehicleId}
-            onChangeText={setVehicleId}
-            placeholder="Enter Vehicle ID"
-            autoCapitalize="characters"
-          />
-          <Field
-            label="Base Station / Hub"
-            icon={Building}
-            value={user?.station || 'Not assigned yet'}
-            disabled
-          />
-
-          <TouchableOpacity
-            style={[styles.saveBtn, (!isDirty || savingProfile) && styles.btnDisabled]}
-            onPress={handleSaveProfile}
-            disabled={!isDirty || savingProfile}
-            activeOpacity={0.85}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !isDirty || savingProfile }}
-          >
-            {savingProfile ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <>
-                <Save size={16} color="#FFFFFF" />
-                <Text style={styles.saveBtnText}>
-                  {isDirty ? 'Save Profile Updates' : 'No Changes to Save'}
-                </Text>
-              </>
-            )}
-          </TouchableOpacity>
+          <View style={styles.groupedList}>
+            {infoRows.map((row, idx) => {
+              const RowIcon = row.icon;
+              return (
+                <View
+                  key={row.label}
+                  style={[
+                    styles.infoRow,
+                    idx === infoRows.length - 1 && styles.infoRowLast,
+                  ]}
+                >
+                  <View style={styles.infoRowLeft}>
+                    <RowIcon size={15} color="#64748B" />
+                    <Text style={styles.infoRowLabel}>{row.label}</Text>
+                  </View>
+                  <Text style={styles.infoRowValue} numberOfLines={1}>
+                    {row.value}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
         </View>
 
-
+        {/* CRAVE-style Grouped Security & Actions Menu */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
             <View style={styles.sectionIcon}>
-              <Lock size={15} color="#3B0080" />
+              <ShieldCheck size={15} color="#3B0080" />
             </View>
-            <Text style={styles.sectionTitle}>Change Account Password</Text>
+            <Text style={styles.sectionTitle}>Security &amp; Preferences</Text>
           </View>
 
-          <Field
-            label="Current Password"
-            icon={Lock}
-            value={currentPass}
-            onChangeText={setCurrentPass}
-            placeholder="Enter current password"
-            secureTextEntry={!showPass}
-            autoCapitalize="none"
-            right={eyeToggle}
-          />
-          <Field
-            label="New Password"
-            icon={Lock}
-            value={newPass}
-            onChangeText={setNewPass}
-            placeholder="Enter new password"
-            secureTextEntry={!showPass}
-            autoCapitalize="none"
-          />
-          <Field
-            label="Confirm New Password"
-            icon={Lock}
-            value={confirmPass}
-            onChangeText={setConfirmPass}
-            placeholder="Confirm new password"
-            secureTextEntry={!showPass}
-            autoCapitalize="none"
-          />
-
-          {newPass.length > 0 && (
-            <View style={styles.checks}>
-              <View style={styles.checkRow}>
-                <CheckCircle size={14} color={lengthOk ? '#059669' : '#CBD5E1'} />
-                <Text style={[styles.checkText, lengthOk && styles.checkTextOk]}>
-                  At least 6 characters
-                </Text>
+          <TouchableOpacity
+            style={styles.menuRow}
+            onPress={openEditModal}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+          >
+            <View style={styles.menuRowLeft}>
+              <View style={styles.menuIconWrap}>
+                <Edit3 size={16} color="#3B0080" />
               </View>
-              <View style={styles.checkRow}>
-                <CheckCircle size={14} color={matchOk ? '#059669' : '#CBD5E1'} />
-                <Text style={[styles.checkText, matchOk && styles.checkTextOk]}>
-                  Passwords match
-                </Text>
+              <View style={styles.menuTextWrap}>
+                <Text style={styles.menuTitle}>Update Profile &amp; Vehicle</Text>
+                <Text style={styles.menuSubtitle}>Name, phone, DL number, badge &amp; vehicle</Text>
               </View>
             </View>
-          )}
+            <ChevronRight size={18} color="#94A3B8" />
+          </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.passwordBtn, (!passwordReady || savingPassword) && styles.btnDisabled]}
-            onPress={handleChangePassword}
-            disabled={!passwordReady || savingPassword}
-            activeOpacity={0.85}
+            style={[styles.menuRow, styles.menuRowLast]}
+            onPress={openPasswordModal}
+            activeOpacity={0.75}
             accessibilityRole="button"
-            accessibilityState={{ disabled: !passwordReady || savingPassword }}
           >
-            {savingPassword ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <>
-                <CheckCircle size={16} color="#FFFFFF" />
-                <Text style={styles.passwordBtnText}>Update Password</Text>
-              </>
-            )}
+            <View style={styles.menuRowLeft}>
+              <View style={styles.menuIconWrap}>
+                <Lock size={16} color="#3B0080" />
+              </View>
+              <View style={styles.menuTextWrap}>
+                <Text style={styles.menuTitle}>Change Account Password</Text>
+                <Text style={styles.menuSubtitle}>Update your sign-in credentials securely</Text>
+              </View>
+            </View>
+            <ChevronRight size={18} color="#94A3B8" />
           </TouchableOpacity>
         </View>
       </ScrollView>
-    </KeyboardAvoidingView>
+
+      {/* Edit Profile Modal */}
+      <Modal
+        visible={editModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setEditModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Edit Profile &amp; Vehicle</Text>
+              <TouchableOpacity
+                onPress={() => setEditModalOpen(false)}
+                style={styles.modalCloseBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close edit profile"
+              >
+                <X size={18} color="#475569" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Field
+                label="Full Name"
+                icon={User}
+                value={name}
+                onChangeText={setName}
+                placeholder="Your full name"
+                autoCapitalize="words"
+              />
+              <Field
+                label="Registered Phone Number"
+                icon={Phone}
+                value={phone}
+                onChangeText={setPhone}
+                placeholder="+91..."
+                keyboardType="phone-pad"
+              />
+              <Field
+                label="Driving License (DL ID)"
+                icon={CreditCard}
+                value={dlId}
+                onChangeText={setDlId}
+                placeholder="Enter DL Number"
+                autoCapitalize="characters"
+              />
+              <Field
+                label="Employee Badge ID"
+                icon={BadgeCheck}
+                value={employeeId}
+                onChangeText={setEmployeeId}
+                placeholder="Enter Employee ID"
+                autoCapitalize="characters"
+              />
+              <Field
+                label="Assigned Vehicle ID"
+                icon={Truck}
+                value={vehicleId}
+                onChangeText={setVehicleId}
+                placeholder="Enter Vehicle ID"
+                autoCapitalize="characters"
+              />
+              <Field
+                label="Base Station / Hub"
+                icon={Building}
+                value={user?.station || 'Not assigned yet'}
+                disabled
+              />
+
+              <TouchableOpacity
+                style={[styles.saveBtn, (!isDirty || savingProfile) && styles.btnDisabled]}
+                onPress={handleSaveProfile}
+                disabled={!isDirty || savingProfile}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !isDirty || savingProfile }}
+              >
+                {savingProfile ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <>
+                    <Save size={16} color="#FFFFFF" />
+                    <Text style={styles.saveBtnText}>
+                      {isDirty ? 'Save Profile Updates' : 'No Changes to Save'}
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Change Password Modal */}
+      <Modal
+        visible={passwordModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPasswordModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Change Account Password</Text>
+              <TouchableOpacity
+                onPress={() => setPasswordModalOpen(false)}
+                style={styles.modalCloseBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close change password"
+              >
+                <X size={18} color="#475569" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Field
+                label="Current Password"
+                icon={Lock}
+                value={currentPass}
+                onChangeText={setCurrentPass}
+                placeholder="Enter current password"
+                secureTextEntry={!showPass}
+                autoCapitalize="none"
+                autoComplete="new-password"
+                textContentType="password"
+                right={eyeToggle}
+              />
+              <Field
+                label="New Password"
+                icon={Lock}
+                value={newPass}
+                onChangeText={setNewPass}
+                placeholder="Enter new password"
+                secureTextEntry={!showPass}
+                autoCapitalize="none"
+                autoComplete="new-password"
+                textContentType="newPassword"
+              />
+              <Field
+                label="Confirm New Password"
+                icon={Lock}
+                value={confirmPass}
+                onChangeText={setConfirmPass}
+                placeholder="Confirm new password"
+                secureTextEntry={!showPass}
+                autoCapitalize="none"
+                autoComplete="new-password"
+                textContentType="newPassword"
+              />
+
+              {newPass.length > 0 && (
+                <View style={styles.checks}>
+                  <View style={styles.checkRow}>
+                    <CheckCircle size={14} color={lengthOk ? '#059669' : '#CBD5E1'} />
+                    <Text style={[styles.checkText, lengthOk && styles.checkTextOk]}>
+                      At least 6 characters
+                    </Text>
+                  </View>
+                  <View style={styles.checkRow}>
+                    <CheckCircle size={14} color={matchOk ? '#059669' : '#CBD5E1'} />
+                    <Text style={[styles.checkText, matchOk && styles.checkTextOk]}>
+                      Passwords match
+                    </Text>
+                  </View>
+                </View>
+              )}
+
+              <TouchableOpacity
+                style={[styles.passwordBtn, (!passwordReady || savingPassword) && styles.btnDisabled]}
+                onPress={handleChangePassword}
+                disabled={!passwordReady || savingPassword}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !passwordReady || savingPassword }}
+              >
+                {savingPassword ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <>
+                    <CheckCircle size={16} color="#FFFFFF" />
+                    <Text style={styles.passwordBtnText}>Update Password</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </View>
   );
 };
 
@@ -498,10 +674,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginBottom: 18,
-    paddingBottom: 14,
+    marginBottom: 14,
+    paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
+  },
+  sectionHeaderBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  sectionHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   sectionIcon: {
     width: 30,
@@ -515,6 +705,132 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '900',
     color: '#0F172A',
+  },
+  editPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#F3E8FF',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+  },
+  editPillText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#3B0080',
+  },
+
+  groupedList: {
+    gap: 2,
+  },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F8FAFC',
+    gap: 12,
+  },
+  infoRowLast: {
+    borderBottomWidth: 0,
+    paddingBottom: 2,
+  },
+  infoRowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  infoRowLabel: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  infoRowValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+    maxWidth: '52%',
+    textAlign: 'right',
+  },
+
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  menuRowLast: {
+    borderBottomWidth: 0,
+    paddingBottom: 2,
+  },
+  menuRowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+    paddingRight: 8,
+  },
+  menuIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: '#F3E8FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuTextWrap: {
+    flex: 1,
+  },
+  menuTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  menuSubtitle: {
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 2,
+  },
+
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.52)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 28,
+    maxHeight: '88%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#0F172A',
+  },
+  modalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   formGroup: {
@@ -604,11 +920,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#4F46E5',
+    backgroundColor: '#3B0080',
     borderRadius: 26,
     height: 52,
     marginTop: 10,
-    shadowColor: '#4F46E5',
+    shadowColor: '#3B0080',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.25,
     shadowRadius: 10,

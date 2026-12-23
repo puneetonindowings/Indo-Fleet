@@ -1,4 +1,5 @@
 import React from 'react';
+import { ArrowRight, Mail, MapPin, Phone, ShieldCheck } from 'lucide-react';
 import { DeliveryUser } from '../types';
 
 interface FooterProps {
@@ -15,267 +16,361 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, currentUser }) => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const rolePortal = (() => {
+    if (!currentUser) return { label: 'Operations Login', page: 'login', url: '/login' };
+    if (currentUser.role === 'admin') return { label: 'Admin Console', page: 'admin', url: '/admin' };
+    if (currentUser.role === 'dispatcher') return { label: 'Dispatch Desk', page: 'drone-dispatch', url: '/drone-dispatch' };
+    if (currentUser.role === 'fleet_manager') return { label: 'Fleet Manager', page: 'fleet', url: '/fleet' };
+    if (currentUser.role === 'support') return { label: 'Support Desk', page: 'support-desk', url: '/support-desk' };
+    return { label: 'My Consignments', page: 'track', url: '/track' };
+  })();
+
   return (
-    <footer className="relative bg-[#191b30] text-slate-300 pt-16 pb-12 px-4 sm:px-8 overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] border-t border-white/[0.08]">
-      {/* Background Subtle Grid Pattern */}
+    <footer className="relative bg-[#110d1b] text-slate-300 overflow-hidden border-t border-white/10">
+      {/* Unified Seamless Background — continuous gradient & dot-matrix across the entire footer */}
       <div
-        className="absolute inset-0 pointer-events-none opacity-[0.05]"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_95%_85%_at_50%_100%,#2b1254_0%,#19102b_48%,#110d1b_100%)]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-45"
         style={{
-          backgroundImage: 'radial-gradient(#ffffff 1px, transparent 1px)',
-          backgroundSize: '28px 28px',
+          backgroundImage: 'radial-gradient(rgba(255, 255, 255, 0.11) 1px, transparent 1px)',
+          backgroundSize: '14px 14px',
         }}
       />
 
-      {/* Atmospheric Glow Highlights */}
-      <div className="absolute top-0 left-1/4 w-[450px] h-[250px] bg-purple-500/[0.04] blur-[100px] rounded-full pointer-events-none" />
-      <div className="absolute bottom-10 right-1/4 w-[500px] h-[250px] bg-indigo-500/[0.03] blur-[110px] rounded-full pointer-events-none" />
-
-      {/* Giant Watermark */}
-      <div className="absolute bottom-2 sm:bottom-0 left-0 right-0 overflow-hidden pointer-events-none select-none flex justify-center items-end z-0">
-        <span
-          className="font-black tracking-tighter leading-none whitespace-nowrap text-transparent font-['Space_Grotesk',sans-serif]"
-          style={{
-            fontSize: 'clamp(70px, 17vw, 240px)',
-            WebkitTextStroke: '1px rgba(255, 255, 255, 0.04)',
-            background: 'linear-gradient(180deg, rgba(255,255,255,0.05) 0%, rgba(255,255,255,0.01) 75%, transparent 100%)',
-            WebkitBackgroundClip: 'text',
-            letterSpacing: '-0.04em',
-            transform: 'translateY(14%)',
-          }}
+      {/* Upper Content */}
+      <div className="relative z-10">
+        {/* Subtle left IndoFleet aerodynamic mark watermark */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 w-full max-w-[540px] overflow-hidden opacity-45"
         >
-          indofleet
-        </span>
-      </div>
+          <svg
+            viewBox="0 0 60 32"
+            className="h-full w-full -translate-x-10 scale-110 text-white/[0.03]"
+            fill="currentColor"
+            preserveAspectRatio="xMinYMid slice"
+          >
+            <path d="M55.862,7.511,50.919,22.646c-.949,2.9-2,7.6-9.565,7.6H5.81c-2.736,0-7.343-1.618-5.307-7.6L4.6,10.607c.243-.712.9-2.551,2.893-2.552l4.017,0c1.623.083,2.231.58,1.693,2.591L8.783,23.76c-.715,2.876,1.31,4.138,3.925,4.138H40.464c3.3,0,5.224-2.23,5.988-5.094l4.687-14c1.544-4.612-.893-6.312-5.21-6.312H24.086C21.6,2.491,16.361.129,19.238.125,27.956.112,38.8.133,47.513.127c8.612-.006,9.225,4.7,8.348,7.384Z" />
+          </svg>
+        </div>
 
-      <div className="relative z-10 max-w-[1360px] mx-auto">
-        {/* Brand Header & Inventory System Overview */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-10 border-b border-white/[0.08]">
-          <div className="max-w-2xl">
-            <a href="/" onClick={navTo('home', '/')} className="inline-flex items-center gap-3">
-              <img
-                src="/indofleet-logo-white.svg"
-                alt="IndoFleet"
-                className="h-8 w-auto object-contain"
-              />
-            </a>
-            <h2 className="text-base sm:text-lg font-bold text-white mt-3.5 tracking-tight">
-              Enterprise UAV Inventory &amp; Fleet Asset Management System
-            </h2>
-            <p className="text-[13px] sm:text-sm text-slate-300/80 mt-1.5 leading-relaxed">
-              Centralized warehouse stock governance, hardware serial verification, tamper-proof QR code linking, pre-flight QC diagnostics, and automated sortie allocation.
-            </p>
+        <div className="relative max-w-7xl mx-auto px-6 sm:px-8 lg:px-10 pt-14 pb-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10">
+            {/* Left Brand + Headline + Primary CTA */}
+            <div className="lg:col-span-5 flex flex-col justify-between">
+              <div>
+                <a
+                  href="/"
+                  onClick={navTo('home', '/')}
+                  className="inline-flex items-center group"
+                >
+                  <img
+                    src="/indofleet-logo-white.svg"
+                    alt="IndoFleet"
+                    className="h-9 w-auto object-contain transition-transform duration-200 group-hover:scale-[1.02]"
+                  />
+                </a>
+
+                <h2 className="mt-8 text-3xl sm:text-4xl font-semibold tracking-tight text-white leading-[1.15] max-w-sm">
+                  Deploy Smarter. Track Every Sortie.
+                </h2>
+                <p className="mt-3 text-sm text-slate-400 max-w-sm leading-relaxed">
+                  Enterprise UAV fleet dispatch, QR-verified airframe QC, multi-driver handover &amp; live telemetry across India.
+                </p>
+
+                <div className="mt-7 flex flex-wrap items-center gap-3">
+                  <a
+                    href="/store"
+                    onClick={navTo('shop', '/store')}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#3b0080] hover:bg-[#4b00a3] text-white px-5 py-2.5 text-sm font-semibold transition-colors shadow-md shadow-black/30 border border-white/10"
+                  >
+                    Book Consignment
+                    <ArrowRight className="w-4 h-4 text-slate-200" />
+                  </a>
+                  <a
+                    href={rolePortal.url}
+                    onClick={navTo(rolePortal.page, rolePortal.url)}
+                    className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.04] text-slate-200 px-4 py-2.5 text-sm font-medium hover:bg-white/10 hover:text-white transition-colors"
+                  >
+                    {rolePortal.label}
+                  </a>
+                </div>
+              </div>
+
+              <div className="mt-10 flex items-center gap-2.5 text-xs text-slate-400">
+                <span className="inline-flex h-2 w-2 rounded-full bg-emerald-400/90" />
+                <span>Noida Sector 62 Plant &bull; 24/7 Mission Control Active</span>
+              </div>
+            </div>
+
+            {/* Right 2x3 Structured Link Grid */}
+            <div className="lg:col-span-7">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-8 gap-y-10">
+                {/* 1. Platform */}
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-white mb-4">
+                    Platform
+                  </h3>
+                  <ul className="space-y-2.5 text-sm text-slate-400">
+                    <li>
+                      <a href="/" onClick={navTo('home', '/')} className="hover:text-white transition-colors">
+                        Home Overview
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/store" onClick={navTo('shop', '/store')} className="hover:text-white transition-colors">
+                        Drone Catalog
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/track" onClick={navTo('track', '/track')} className="hover:text-white transition-colors">
+                        Live Tracking
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/delivery-app" onClick={navTo('delivery-app', '/delivery-app')} className="hover:text-white transition-colors">
+                        Pilot Android App
+                      </a>
+                    </li>
+                  </ul>
+                </div>
+
+                {/* 2. Operations */}
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-white mb-4">
+                    Operations
+                  </h3>
+                  <ul className="space-y-2.5 text-sm text-slate-400">
+                    <li>
+                      <a href="/drone-dispatch" onClick={navTo('drone-dispatch', '/drone-dispatch')} className="hover:text-white transition-colors">
+                        Dispatch Control
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/fleet" onClick={navTo('fleet', '/fleet')} className="hover:text-white transition-colors">
+                        Fleet &amp; QC Hub
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/admin" onClick={navTo('admin', '/admin')} className="hover:text-white transition-colors">
+                        Admin Console
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/support-desk" onClick={navTo('support-desk', '/support-desk')} className="hover:text-white transition-colors">
+                        Support Desk
+                      </a>
+                    </li>
+                  </ul>
+                </div>
+
+                {/* 3. Resources */}
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-white mb-4">
+                    Resources
+                  </h3>
+                  <ul className="space-y-2.5 text-sm text-slate-400">
+                    <li>
+                      <a href="/docs" onClick={navTo('docs', '/docs')} className="hover:text-white transition-colors">
+                        API &amp; Ops Docs
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/support" onClick={navTo('support', '/support')} className="hover:text-white transition-colors">
+                        Help Center
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/login" onClick={navTo('login', '/login')} className="hover:text-white transition-colors">
+                        Staff Sign In
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/legal#aup-ai" onClick={navTo('legal', '/legal', 'aup-ai')} className="hover:text-white transition-colors">
+                        AI &amp; Acceptable Use
+                      </a>
+                    </li>
+                  </ul>
+                </div>
+
+                {/* 4. Capabilities */}
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-white mb-4">
+                    Capabilities
+                  </h3>
+                  <ul className="space-y-2.5 text-sm text-slate-400">
+                    <li>
+                      <a href="/fleet" onClick={navTo('fleet', '/fleet')} className="hover:text-white transition-colors">
+                        QR Airframe Audit
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/drone-dispatch" onClick={navTo('drone-dispatch', '/drone-dispatch')} className="hover:text-white transition-colors">
+                        Multi-Truck Split
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/track" onClick={navTo('track', '/track')} className="hover:text-white transition-colors">
+                        Email OTP Handover
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/admin" onClick={navTo('admin', '/admin')} className="hover:text-white transition-colors">
+                        Live SOS Telemetry
+                      </a>
+                    </li>
+                  </ul>
+                </div>
+
+                {/* 5. Legal & Compliance */}
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-white mb-4">
+                    Legal
+                  </h3>
+                  <ul className="space-y-2.5 text-sm text-slate-400">
+                    <li>
+                      <a href="/legal#privacy" onClick={navTo('legal', '/legal', 'privacy')} className="hover:text-white transition-colors">
+                        Privacy Policy
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/legal#terms" onClick={navTo('legal', '/legal', 'terms')} className="hover:text-white transition-colors">
+                        Terms &amp; Conditions
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/legal#cookies" onClick={navTo('legal', '/legal', 'cookies')} className="hover:text-white transition-colors">
+                        Cookie Notice
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/legal#data-protection" onClick={navTo('legal', '/legal', 'data-protection')} className="hover:text-white transition-colors">
+                        DPDP Act 2023
+                      </a>
+                    </li>
+                    <li>
+                      <a href="/legal#grievance" onClick={navTo('legal', '/legal', 'grievance')} className="hover:text-white transition-colors">
+                        Grievance Officer
+                      </a>
+                    </li>
+                  </ul>
+                </div>
+
+                {/* 6. Contact */}
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-white mb-4">
+                    Contact
+                  </h3>
+                  <ul className="space-y-2.5 text-sm text-slate-400">
+                    <li>
+                      <a
+                        href="tel:+917669478937"
+                        className="inline-flex items-center gap-2 hover:text-white transition-colors"
+                      >
+                        <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>+91 7669478937</span>
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        href="tel:18005727363"
+                        className="inline-flex items-center gap-2 hover:text-white transition-colors"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>1800 572 7363</span>
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        href="mailto:connect@indowings.com"
+                        className="inline-flex items-center gap-2 hover:text-white transition-colors break-all"
+                      >
+                        <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>connect@indowings.com</span>
+                      </a>
+                    </li>
+                    <li className="inline-flex items-center gap-2 text-slate-500">
+                      <MapPin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span>Sector 62, Noida, IN</span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </div>
           </div>
 
-          {/* Plant & Stock Live Status Badge */}
-          <div className="flex items-center gap-3 bg-white/[0.04] border border-white/[0.08] px-4 py-3 rounded-2xl shrink-0 self-start lg:self-center">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
-            </span>
-            <div className="text-left">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Central Warehouse Hub</p>
-              <p className="text-xs font-semibold text-white">Noida Sector 62 Plant &bull; Live Fleet Inventory</p>
+          {/* Bottom Copyright & Quick Utility Bar */}
+          <div className="mt-12 pt-6 border-t border-white/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-500">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="font-mono tracking-wide text-slate-400">
+                &copy; {new Date().getFullYear()} INDOFLEET BY INDOWINGS. ALL RIGHTS RESERVED.
+              </span>
+              <span className="hidden sm:inline text-white/20">|</span>
+              <span>IT Act 2000 &amp; DPDP Compliant</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                href="/legal#grievance"
+                onClick={navTo('legal', '/legal', 'grievance')}
+                className="px-3 py-1.5 rounded-md border border-white/10 bg-white/[0.03] text-slate-300 hover:text-white hover:border-white/25 transition-colors"
+              >
+                Grievance Redressal
+              </a>
+              <a
+                href="/delivery-app"
+                onClick={navTo('delivery-app', '/delivery-app')}
+                className="px-3 py-1.5 rounded-md border border-white/15 bg-[#3b0080]/40 text-slate-200 hover:bg-[#3b0080]/70 hover:text-white transition-colors"
+              >
+                Pilot APK v1.0 &rarr;
+              </a>
             </div>
           </div>
         </div>
+      </div>
 
-        {/* 4 Inventory-Relevant Columns */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-8 py-10">
-          {/* Column 1: Fleet & Inventory Assets */}
-          <div>
-            <h3 className="text-xs sm:text-[13px] font-black uppercase tracking-[0.16em] text-white mb-4 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
-              Fleet &amp; Inventory Assets
-            </h3>
-            <ul className="space-y-3 text-[13.5px] sm:text-sm text-slate-300">
-              <li>
-                <a href="/store" onClick={navTo('shop', '/store')} className="hover:text-purple-400 transition-colors flex items-center justify-between">
-                  <span>Central Drone Catalog</span>
-                  <span className="text-[10px] bg-purple-950/80 text-purple-200 px-1.5 py-0.5 rounded border border-purple-700/50">1000 UAVs</span>
-                </a>
-              </li>
-              <li>
-                <a href="/admin" onClick={navTo('admin', '/admin')} className="hover:text-purple-400 transition-colors">
-                  Hardware Serial &amp; QR Registry
-                </a>
-              </li>
-              <li>
-                <a href="/store" onClick={navTo('shop', '/store')} className="hover:text-purple-400 transition-colors">
-                  Stock Reserves &amp; Allocation
-                </a>
-              </li>
-              <li>
-                <a href="/admin" onClick={navTo('admin', '/admin')} className="hover:text-purple-400 transition-colors">
-                  Maintenance &amp; Grounded Units
-                </a>
-              </li>
-            </ul>
-          </div>
+      {/* Merged Giant IndoFleet Display Wordmark — seamless, no dividing line */}
+      <div className="relative z-10 pt-2 pb-10 sm:pb-12 w-full select-none flex items-center justify-center">
 
-          {/* Column 2: Warehouse Operations */}
-          <div>
-            <h3 className="text-xs sm:text-[13px] font-black uppercase tracking-[0.16em] text-white mb-4 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
-              Warehouse Operations
-            </h3>
-            <ul className="space-y-3 text-[13.5px] sm:text-sm text-slate-300">
-              <li>
-                <a href="/dispatch" onClick={navTo('dispatch', '/dispatch')} className="hover:text-purple-400 transition-colors">
-                  Dispatch Handover Station
-                </a>
-              </li>
-              <li>
-                <a href="/track" onClick={navTo('track', '/track')} className="hover:text-purple-400 transition-colors">
-                  Sortie Transit &amp; Route Tracking
-                </a>
-              </li>
-              <li>
-                <a href="/dispatch" onClick={navTo('dispatch', '/dispatch')} className="hover:text-purple-400 transition-colors">
-                  Pilot Asset Assignment
-                </a>
-              </li>
-              <li>
-                <a href="/admin" onClick={navTo('admin', '/admin')} className="hover:text-purple-400 transition-colors">
-                  Bulk Batch Ingestion &amp; ZIP
-                </a>
-              </li>
-            </ul>
-          </div>
-
-          {/* Column 3: Quality & Compliance */}
-          <div>
-            <h3 className="text-xs sm:text-[13px] font-black uppercase tracking-[0.16em] text-white mb-4 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
-              Asset QC &amp; Compliance
-            </h3>
-            <ul className="space-y-3 text-[13.5px] sm:text-sm text-slate-300">
-              <li>
-                <a href="/docs" onClick={navTo('docs', '/docs')} className="hover:text-purple-400 transition-colors">
-                  Pre-Flight Hardware QC Checklist
-                </a>
-              </li>
-              <li>
-                <a href="/admin" onClick={navTo('admin', '/admin')} className="hover:text-purple-400 transition-colors">
-                  Tamper-Proof QR Audits
-                </a>
-              </li>
-              <li>
-                <span className="text-slate-300 flex items-center gap-1.5">
-                  <span>DGCA Type Certified</span>
-                  <span className="text-[10px] bg-emerald-950/80 text-emerald-300 px-1.5 py-0.2 rounded border border-emerald-700/50">Verified</span>
-                </span>
-              </li>
-              <li>
-                <a href="/support" onClick={navTo('support-desk', '/support-desk')} className="hover:text-purple-400 transition-colors">
-                  Battery Cycles &amp; Maintenance Logs
-                </a>
-              </li>
-            </ul>
-          </div>
-
-          {/* Column 4: Operations Desks */}
-          <div>
-            <h3 className="text-xs sm:text-[13px] font-black uppercase tracking-[0.16em] text-white mb-4 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
-              System Portals
-            </h3>
-            <ul className="space-y-3 text-[13.5px] sm:text-sm text-slate-300">
-              <li>
-                {currentUser ? (
-                  <a
-                    href={
-                      currentUser.role === 'admin'
-                        ? '/admin'
-                        : currentUser.role === 'fleet_manager'
-                          ? '/fleet'
-                          : currentUser.role === 'dispatcher'
-                            ? '/dispatch'
-                            : '/support-desk'
-                    }
-                    onClick={navTo(
-                      currentUser.role === 'admin'
-                        ? 'admin'
-                        : currentUser.role === 'fleet_manager'
-                          ? 'fleet'
-                          : currentUser.role === 'dispatcher'
-                            ? 'dispatch'
-                            : 'support-desk',
-                      currentUser.role === 'admin'
-                        ? '/admin'
-                        : currentUser.role === 'fleet_manager'
-                          ? '/fleet'
-                          : currentUser.role === 'dispatcher'
-                            ? '/dispatch'
-                            : '/support-desk'
-                    )}
-                    className="hover:text-white transition-colors flex items-center gap-1.5 text-purple-300 font-semibold"
-                  >
-                    <span>Operations Console</span>
-                    <span className="text-[10px] bg-purple-950/80 text-purple-200 px-1.5 py-0.5 rounded border border-purple-700/50 uppercase">
-                      {currentUser.role.replace('_', ' ')}
-                    </span>
-                  </a>
-                ) : (
-                  <a href="/login" onClick={navTo('login', '/login')} className="hover:text-purple-400 transition-colors">
-                    Operations Portal Sign In
-                  </a>
-                )}
-              </li>
-              <li>
-                <a href="/fleet" onClick={navTo('fleet', '/fleet')} className="hover:text-purple-400 transition-colors">
-                  Fleet Manager Workspace
-                </a>
-              </li>
-              <li>
-                <a href="/dispatch" onClick={navTo('dispatch', '/dispatch')} className="hover:text-purple-400 transition-colors">
-                  Dispatcher Hub Console
-                </a>
-              </li>
-              <li>
-                <a href="/support-desk" onClick={navTo('support-desk', '/support-desk')} className="hover:text-purple-400 transition-colors">
-                  Technical Support &amp; RMA Desk
-                </a>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        {/* Compliance & Legal Links */}
-        <div className="pt-6 border-t border-white/[0.08] flex flex-wrap items-center justify-center lg:justify-between gap-3 text-[12.5px] text-slate-300 pb-4">
-          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-            <a href="/legal#privacy" onClick={navTo('legal', '/legal', 'privacy')} className="hover:text-purple-400 transition-colors">Privacy Policy</a>
-            <a href="/legal#terms" onClick={navTo('legal', '/legal', 'terms')} className="hover:text-purple-400 transition-colors">Terms &amp; Conditions</a>
-            <a href="/legal#cookies" onClick={navTo('legal', '/legal', 'cookies')} className="hover:text-purple-400 transition-colors">Cookie Notice</a>
-            <a href="/legal#grievance" onClick={navTo('legal', '/legal', 'grievance')} className="hover:text-purple-400 transition-colors">Grievance Officer</a>
-            <a href="/legal#aup-ai" onClick={navTo('legal', '/legal', 'aup-ai')} className="hover:text-purple-400 transition-colors">Acceptable Use &amp; AI</a>
-            <a href="/legal#data-protection" onClick={navTo('legal', '/legal', 'data-protection')} className="hover:text-purple-400 transition-colors">DPDP &amp; IT Act</a>
-          </div>
-          <span className="text-[11px] text-slate-400">
-            IT Act 2000 &bull; DPDP Act 2023 Compliant
-          </span>
-        </div>
-
-        {/* Footer Bottom Strip */}
-        <div className="pt-5 border-t border-white/[0.06] flex flex-col lg:flex-row items-center justify-between text-[13px] text-slate-400 gap-4">
-          <p>Copyright &copy; 2026 IndoFleet UAV Systems. All rights reserved.</p>
-
-          <div className="flex flex-wrap items-center justify-center lg:justify-end gap-2.5 sm:gap-3 text-[12.5px] sm:text-[13px] text-slate-300">
-            <span className="text-purple-400 font-bold flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              24/7 Operations Desk:
+        {/* Clean Frosted IndoFleet Logo + Wordmark */}
+        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-8 flex items-center justify-center gap-3 sm:gap-5">
+          <svg
+            viewBox="0 0 58 31"
+            className="h-[clamp(2.1rem,8vw,6.2rem)] w-auto shrink-0 opacity-85"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M433.185.01h7.072a.541.541,0,0,1,.55.748l-.262.811a1.158,1.158,0,0,1-1.032.749h-7.072a.541.541,0,0,1-.55-.749l.262-.811A1.156,1.156,0,0,1,433.185.01Z"
+              transform="translate(-424.348 -0.01)"
+              fill="#ef7f1a"
+              fillOpacity="0.85"
+            />
+            <path
+              d="M55.862,7.511,50.919,22.646c-.949,2.9-2,7.6-9.565,7.6H5.81c-2.736,0-7.343-1.618-5.307-7.6L4.6,10.607c.243-.712.9-2.551,2.893-2.552l4.017,0c1.623.083,2.231.58,1.693,2.591L8.783,23.76c-.715,2.876,1.31,4.138,3.925,4.138H40.464c3.3,0,5.224-2.23,5.988-5.094l4.687-14c1.544-4.612-.893-6.312-5.21-6.312H24.086C21.6,2.491,16.361.129,19.238.125,27.956.112,38.8.133,47.513.127c8.612-.006,9.225,4.7,8.348,7.384ZM43.655,22.649c-.8,2.719-2.166,4.155-5.542,4.175H30c-2.335,0-3.007-1.492-2.6-2.9l4.323-12.879c.283-.816-1.1-.9-1.4.055L26.014,23.817c-.728,2.389-2,2.954-3.858,3.006H13.845c-2.313,0-2.471-1.895-1.978-3.716L16.317,9.953c.572-1.691,1.243-1.9,2.274-1.9h.769c1.764,0,1.631.981,1.234,2.172L16.527,22.369c-.266.8.1,1.44.831,1.44h1.933A1.528,1.528,0,0,0,20.9,22.568l4.089-12.035c.758-2.231,2.045-2.559,3.375-2.559h4.611c2.19,0,2.058,1.569,1.722,2.56L30.75,22.182c-.309.916.1,1.595.97,1.609l1.712.028c.715.012,1.278-.239,1.659-1.355L38.543,12.35c1.068-3.129,1.623-6.442-2.656-6.442H27.17c-2.487,0-7.625-2.366-4.848-2.366H44.669c3.115,0,4.778,1.962,3.836,4.668l-4.85,14.44Z"
+              transform="translate(0.001 -0.118)"
+              fill="#ffffff"
+              fillOpacity="0.82"
+            />
+            <path
+              d="M363.23,197.13h7.149a.541.541,0,0,1,.55.748l-.262.811a1.158,1.158,0,0,1-1.032.749h-7.149a.541.541,0,0,1-.55-.749l.262-.811A1.156,1.156,0,0,1,363.23,197.13Z"
+              transform="translate(-355.608 -193.703)"
+              fill="#ef7f1a"
+              fillOpacity="0.85"
+            />
+          </svg>
+          <p
+            aria-label="IndoFleet"
+            className="font-black uppercase tracking-[-0.03em] leading-[0.85] text-[clamp(2.6rem,11.5vw,9.25rem)]"
+          >
+            <span className="bg-gradient-to-b from-white/90 via-slate-200/80 to-slate-400/55 bg-clip-text text-transparent">
+              INDOFLEET
             </span>
-            <a href="tel:+917669478937" className="font-mono text-white hover:text-purple-300 transition-colors font-bold">
-              +91 7669478937
-            </a>
-            <span className="text-white/20">|</span>
-            <span className="font-mono text-slate-300">
-              Toll-Free: 1800 572 7363
-            </span>
-            <span className="text-white/20">|</span>
-            <a href="mailto:connect@indowings.com" className="text-purple-400 hover:text-white transition-colors font-medium">
-              connect@indowings.com
-            </a>
-          </div>
+          </p>
         </div>
       </div>
     </footer>

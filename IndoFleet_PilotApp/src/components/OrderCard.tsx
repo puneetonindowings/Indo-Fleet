@@ -54,6 +54,8 @@ export const OrderCard: React.FC<OrderCardProps> = ({
   const isAccepted = order.pilot_acceptance_status === 'accepted' && order.status !== 'in-flight' && order.status !== 'delivered';
   const isInFlight = order.status === 'in-flight';
   const isDelivered = order.status === 'delivered';
+  const progressStep = isDelivered ? 3 : isInFlight ? 2 : isAccepted ? 1 : 0;
+  const progressSteps = ['Assigned', 'Accepted', 'In Transit', 'Delivered'];
 
   const totalDroneCount = Math.max(
     order.units_count || 1,
@@ -209,6 +211,53 @@ export const OrderCard: React.FC<OrderCardProps> = ({
           <Package size={13} color="#64748B" />
           <Text style={styles.specLabel}>Consignment:</Text>
           <Text style={styles.specValue}>{totalDroneCount} Drone{totalDroneCount > 1 ? 's' : ''}</Text>
+        </View>
+      </View>
+
+      {/* Foodly / CRAVE-inspired 4-Step Delivery Stepper in IndoFleet Colors */}
+      <View style={styles.stepperWrap}>
+        <View style={styles.stepperTrackRow}>
+          {progressSteps.map((stepLabel, idx) => {
+            const done = idx <= progressStep;
+            const active = idx === progressStep;
+            const accent = isDelivered ? '#059669' : '#3B0080';
+            return (
+              <React.Fragment key={stepLabel}>
+                <View
+                  style={[
+                    styles.stepperDot,
+                    done ? { backgroundColor: accent, borderColor: accent } : null,
+                    active && !isDelivered ? styles.stepperDotActive : null,
+                  ]}
+                />
+                {idx < progressSteps.length - 1 ? (
+                  <View
+                    style={[
+                      styles.stepperLine,
+                      idx < progressStep ? { backgroundColor: accent } : null,
+                    ]}
+                  />
+                ) : null}
+              </React.Fragment>
+            );
+          })}
+        </View>
+        <View style={styles.stepperLabelsRow}>
+          {progressSteps.map((stepLabel, idx) => {
+            const done = idx <= progressStep;
+            return (
+              <Text
+                key={stepLabel}
+                style={[
+                  styles.stepperLabel,
+                  done && { color: isDelivered ? '#059669' : '#3B0080', fontWeight: '700' },
+                ]}
+                numberOfLines={1}
+              >
+                {stepLabel}
+              </Text>
+            );
+          })}
         </View>
       </View>
 
@@ -547,6 +596,49 @@ const styles = StyleSheet.create({
     flex: 1,
     lineHeight: 18,
     fontWeight: '600',
+  },
+  stepperWrap: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#EEF2F6',
+  },
+  stepperTrackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 6,
+    marginBottom: 6,
+  },
+  stepperDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#E2E8F0',
+    borderWidth: 2,
+    borderColor: '#CBD5E1',
+  },
+  stepperDotActive: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+  },
+  stepperLine: {
+    flex: 1,
+    height: 2,
+    backgroundColor: '#E2E8F0',
+    marginHorizontal: 3,
+  },
+  stepperLabelsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  stepperLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#94A3B8',
   },
   specsRow: {
     flexDirection: 'row',
