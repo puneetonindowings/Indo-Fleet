@@ -226,7 +226,7 @@ export const CompanyPage: React.FC<CompanyPageProps> = ({
                       Company Address
                     </div>
                     <div className="break-words text-sm font-semibold leading-relaxed text-[#0f172a]">
-                      Plot No. 11, Sector 62, Noida, Gautam Buddha Nagar, Uttar Pradesh - 201309, India
+                      A-21, Sector 60, Noida, Gautam Buddha Nagar, Uttar Pradesh 201301, India
                     </div>
                   </div>
                 </div>

@@ -5,7 +5,6 @@ import {
   Minimize2,
   Maximize2,
   RefreshCw,
-  Bot,
   User,
   Plane,
   Radar,
@@ -219,11 +218,36 @@ const GuideCard: React.FC<{ def: GuideDef; onCta: (page: string, url: string) =>
 
 export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [isMinimized, setIsMinimized] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [showTeaser, setShowTeaser] = useState(true);
+  const [teaserIdx, setTeaserIdx] = useState(0);
+
+  const STARTER_CHIPS = [
+    { label: 'Track my drone order', query: 'Track my delivery order' },
+    { label: 'Find my Order ID', query: 'order id dedo' },
+    { label: '700RPAV specs & range', query: 'Tell me about 700RPAV specs' },
+    { label: 'How does drone check work?', query: 'How does Depot QC & QR inspection work?' },
+    { label: 'Multi-truck trip split', query: 'How does multi-truck Team Lead trip split work?' },
+    { label: 'Pilot App & Helpline', query: 'How do I download the Pilot Android App and contact support?' }
+  ];
+
+  const TEASER_PROMPTS = [
+    { label: 'Ask me about IndoFleet', query: '' },
+    { label: 'Track my drone consignment', query: 'Track my delivery order' },
+    { label: 'How does drone check work?', query: 'How does Depot QC & QR inspection work?' },
+    { label: 'Tell me about 700RPAV specs', query: 'Tell me about 700RPAV specs' }
+  ];
+
+  useEffect(() => {
+    if (isOpen || !showTeaser) return;
+    const timer = setInterval(() => {
+      setTeaserIdx((prev) => (prev + 1) % 4);
+    }, 4500);
+    return () => clearInterval(timer);
+  }, [isOpen, showTeaser]);
 
   const [convState, setConvState] = useState<{
     step: 'idle' | 'awaiting_name' | 'lookup_name' | 'lookup_phone' | 'lookup_date';
@@ -251,17 +275,17 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
   }, []);
 
   useEffect(() => {
-    if (isOpen && !isMinimized) {
+    if (isOpen) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, isOpen, isMinimized, loading]);
+  }, [messages, isOpen, loading]);
 
   useEffect(() => {
-    if (isOpen && !isMinimized) {
+    if (isOpen) {
       setTimeout(() => inputRef.current?.focus(), 150);
       setShowTeaser(false);
     }
-  }, [isOpen, isMinimized]);
+  }, [isOpen]);
 
   const addMessage = (msg: Omit<ChatMessage, 'id' | 'time'>) => {
     const newMsg: ChatMessage = {
@@ -637,6 +661,42 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
         return;
       }
 
+      try {
+        const ragRes = await fetch(`${API_BASE_URL}/api/delivery/chatbot/ask`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: clean,
+            route: typeof window !== 'undefined' ? window.location.pathname : '/',
+            history: messages.slice(-6).map((m) => ({
+              sender: m.sender,
+              text: m.text
+            }))
+          })
+        });
+        if (ragRes.ok) {
+          const ragData = await ragRes.json();
+          if (ragData?.reply) {
+            addMessage({
+              sender: 'bot',
+              text: ragData.reply
+            });
+            setLoading(false);
+            return;
+          }
+        } else if (ragRes.status === 503) {
+          const ragErr = await ragRes.json().catch(() => null);
+          addMessage({
+            sender: 'bot',
+            text: ragErr?.error || 'IndoFleet AI Assistant is temporarily paused by administrator.'
+          });
+          setLoading(false);
+          return;
+        }
+      } catch {
+        /* fallback to guided menu below */
+      }
+
       addMessage({
         sender: 'bot',
         text: 'I can assist you with:\n\n• Track Order: Type your Order ID (e.g. IW-20261007-4BB5E1)\n• Lost Order ID: Type "order id dedo" or "Find my Order ID"\n• 700RPAV Specs: Type "Drone specs"\n• Hardware Fixes: Type "Fix guide" or "Weather hold"\n• How to Book: Type "How to book"\n• Support Team: Type "Support contact"'
@@ -871,7 +931,7 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
       const rows = [
         { label: 'Legal Name', value: 'Indo Wings Private Limited' },
         { label: 'Founder & CEO', value: 'Paras Jain' },
-        { label: 'Manufacturing Facility', value: 'Sector 62, Noida, UP - 201309' },
+        { label: 'Manufacturing Facility', value: 'A-21, Sector 60, Noida, Gautam Buddha Nagar, UP 201301' },
         { label: 'CIN', value: 'U35999UP2020PTC126589' },
         { label: 'Certifications', value: 'DGCA Type-Certified, DigitalSky Green Corridors' }
       ];
@@ -910,7 +970,7 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
               <strong className="text-slate-900">Support Email:</strong> connect@indowings.com / support@indowings.com
             </p>
             <p>
-              <strong className="text-slate-900">Command Center:</strong> Sector 62, Noida Plant, Uttar Pradesh
+              <strong className="text-slate-900">Command Center:</strong> A-21, Sector 60, Noida, Gautam Buddha Nagar, Uttar Pradesh 201301
             </p>
             <p>
               <strong className="text-slate-900">Operations:</strong> Live Flight Telemetry & Airway Approvals
@@ -944,13 +1004,20 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
 
       <div className="fixed bottom-4 right-4 z-50 flex select-none items-center gap-3 sm:bottom-6 sm:right-6">
         {!isOpen && showTeaser && (
-          <div className="animate-in fade-in slide-in-from-right-2 hidden items-center gap-2 rounded-2xl border border-purple-100 bg-white py-2 pl-4 pr-2 text-xs font-semibold text-slate-800 shadow-[0_8px_30px_rgba(90,0,184,0.18)] duration-300 sm:flex">
+          <div className="animate-in fade-in slide-in-from-right-2 hidden items-center gap-2 rounded-full border border-purple-200/80 bg-white/95 py-2 pl-3.5 pr-2 text-xs font-semibold text-slate-800 shadow-[0_10px_30px_rgba(59,0,128,0.16)] backdrop-blur-md duration-300 sm:flex">
+            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             <button
               type="button"
-              onClick={() => setIsOpen(true)}
-              className="cursor-pointer transition-colors hover:text-[#5a00b8]"
+              onClick={() => {
+                const activePrompt = TEASER_PROMPTS[teaserIdx];
+                setIsOpen(true);
+                if (activePrompt?.query) {
+                  handleTopicClick(activePrompt.query);
+                }
+              }}
+              className="cursor-pointer transition-colors hover:text-[#3B0080] max-w-[210px] truncate"
             >
-              Track flight or ask AI Copilot
+              {TEASER_PROMPTS[teaserIdx].label}
             </button>
             <button
               type="button"
@@ -965,17 +1032,25 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
 
         <button
           type="button"
-          onClick={() => {
-            setIsOpen(!isOpen);
-            if (isMinimized) setIsMinimized(false);
-          }}
-          title={isOpen ? 'Close Copilot' : 'Open IndoWings Copilot'}
-          aria-label={isOpen ? 'Close Copilot' : 'Open IndoWings Copilot'}
-          className={`flex h-14 w-14 cursor-pointer items-center justify-center rounded-full text-white shadow-[0_10px_30px_rgba(90,0,184,0.45)] transition-all duration-200 hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5a00b8] active:scale-95 ${
-            isOpen ? 'bg-slate-900' : 'bg-gradient-to-br from-[#7c3aed] to-[#5a00b8]'
+          onClick={() => setIsOpen(!isOpen)}
+          title={isOpen ? 'Close IndoFleet AI' : 'Open IndoFleet AI'}
+          aria-label={isOpen ? 'Close IndoFleet AI' : 'Open IndoFleet AI'}
+          className={`flex h-14 w-14 cursor-pointer items-center justify-center rounded-full border transition-all duration-200 hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B0080] active:scale-95 ${
+            isOpen
+              ? 'border-slate-800 bg-slate-900 text-white shadow-[0_10px_28px_rgba(15,23,42,0.35)]'
+              : 'border-purple-200 bg-white shadow-[0_10px_30px_rgba(59,0,128,0.25)]'
           }`}
         >
-          {isOpen ? <X className="h-6 w-6" /> : <Bot className="h-6 w-6" />}
+          {isOpen ? (
+            <X className="h-6 w-6" />
+          ) : (
+            <img
+              src="/favicon.png"
+              alt="IndoFleet AI"
+              className="h-7 w-7 object-contain"
+              draggable="false"
+            />
+          )}
         </button>
       </div>
 
@@ -983,63 +1058,67 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
       {isOpen && (
         <div
           role="dialog"
-          aria-label="IndoWings Copilot"
+          aria-label="IndoFleet AI Assistant"
           onKeyDown={(e) => {
             if (e.key === 'Escape') setIsOpen(false);
           }}
-          className={`animate-in fade-in slide-in-from-bottom-3 fixed bottom-24 right-4 z-50 flex w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-[0_24px_64px_-12px_rgba(60,10,120,0.4)] transition-[height] duration-200 sm:right-6 sm:w-[420px] ${
-            isMinimized ? 'h-[68px]' : 'h-[620px] max-h-[calc(100svh-7.5rem)]'
+          className={`animate-in fade-in slide-in-from-bottom-3 fixed bottom-24 right-4 z-50 flex flex-col overflow-hidden rounded-[20px] border border-slate-900/12 bg-white/95 backdrop-blur-lg shadow-[0_24px_60px_rgba(25,27,48,0.18),0_4px_16px_rgba(25,27,48,0.06)] transition-all duration-200 sm:right-6 ${
+            isExpanded
+              ? 'w-[min(680px,calc(100vw-44px))] h-[min(760px,calc(100vh-110px))]'
+              : 'w-[390px] max-w-[calc(100vw-28px)] h-[540px] max-h-[calc(100vh-110px)]'
           }`}
         >
-
-          <div className="relative shrink-0 overflow-hidden bg-gradient-to-br from-[#2a0a5e] via-[#4a0099] to-[#7c3aed] px-4 py-3.5 text-white">
-            <div className="pointer-events-none absolute -right-8 -top-10 h-32 w-32 rounded-full bg-white/10 blur-2xl" />
-            <div className="pointer-events-none absolute -bottom-12 left-1/3 h-28 w-28 rounded-full bg-fuchsia-400/20 blur-2xl" />
-
-            <div className="relative flex items-center justify-between">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/20 bg-white/15 backdrop-blur-md">
-                  <Plane className="h-5 w-5 text-white" />
-                </span>
-                <div className="min-w-0">
-                  <h3 className="truncate text-sm font-black leading-tight tracking-tight">IndoWings Copilot</h3>
-                  <p className="truncate text-[11px] text-purple-100/80">Logistics & Consignment Assistant</p>
-                </div>
+          {/* Exact IndoWingsChatbot Header Layout in IndoFleet Theme */}
+          <div className="flex shrink-0 items-center justify-between border-b border-slate-900/8 bg-gradient-to-br from-[#f5f5f5] to-white px-4 py-3.5 text-slate-900">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] border border-slate-900/10 bg-white">
+                <img
+                  src="/favicon.png"
+                  alt="IndoFleet"
+                  className="h-5 w-5 object-contain"
+                  draggable="false"
+                />
               </div>
-
-              <div className="flex items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={handleResetChat}
-                  title="Reset Chat"
-                  aria-label="Reset chat"
-                  className="cursor-pointer rounded-xl p-2 text-purple-100/80 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
-                >
-                  <RefreshCw className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsMinimized(!isMinimized)}
-                  title={isMinimized ? 'Expand' : 'Minimize'}
-                  aria-label={isMinimized ? 'Expand' : 'Minimize'}
-                  className="cursor-pointer rounded-xl p-2 text-purple-100/80 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
-                >
-                  {isMinimized ? <Maximize2 className="h-4 w-4" /> : <Minimize2 className="h-4 w-4" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsOpen(false)}
-                  title="Close"
-                  aria-label="Close"
-                  className="cursor-pointer rounded-xl p-2 text-purple-100/80 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+              <div className="truncate font-bold text-[0.95rem] leading-tight text-[#191b30]">
+                IndoFleet AI
               </div>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <span className="px-1 text-[0.72rem] font-semibold text-[#34b484]">
+                Active
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsExpanded((prev) => !prev)}
+                title={isExpanded ? 'Restore chat size' : 'Maximize chat'}
+                aria-label={isExpanded ? 'Restore chat size' : 'Maximize chat'}
+                className="flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-200/70 hover:text-[#3B0080]"
+              >
+                {isExpanded ? <Minimize2 className="h-[15px] w-[15px]" /> : <Maximize2 className="h-[15px] w-[15px]" />}
+              </button>
+              <button
+                type="button"
+                onClick={handleResetChat}
+                title="Reset conversation"
+                aria-label="Reset conversation"
+                className="flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-200/70 hover:text-[#3B0080]"
+              >
+                <RefreshCw className="h-[15px] w-[15px]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                title="Close chat"
+                aria-label="Close chat"
+                className="flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-200/70 hover:text-slate-900"
+              >
+                <X className="h-[17px] w-[17px]" />
+              </button>
             </div>
           </div>
 
-          {!isMinimized && (
+          {(
             <>
 
               <div className="flex-1 space-y-4 overflow-y-auto bg-gradient-to-b from-[#faf8ff] to-white p-4 text-[13px] [scrollbar-color:#d8c8f5_transparent] [scrollbar-width:thin]">
@@ -1049,8 +1128,13 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
                     className={`flex items-start gap-2.5 ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
                   >
                     {msg.sender === 'bot' && (
-                      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#7c3aed] to-[#5a00b8] text-white shadow-sm">
-                        <Bot className="h-4 w-4" />
+                      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-purple-100 bg-white shadow-xs">
+                        <img
+                          src="/favicon.png"
+                          alt="IndoFleet"
+                          className="h-4 w-4 object-contain"
+                          draggable="false"
+                        />
                       </span>
                     )}
 
@@ -1083,34 +1167,23 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
                 ))}
 
 
-                {messages.length <= 1 && (
-                  <div className="animate-in fade-in space-y-2 duration-300">
-                    <p className="flex items-center gap-1.5 px-1 text-[11px] font-bold text-slate-500">
-                      <Sparkles className="h-3.5 w-3.5 text-[#7c3aed]" />
-                      <span>Suggested topics</span>
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      {SUGGESTED_TOPICS.map((topic) => {
-                        const Icon = topic.icon;
-                        return (
-                          <button
-                            key={topic.label}
-                            type="button"
-                            onClick={() => handleTopicClick(topic.query)}
-                            disabled={loading}
-                            title={topic.desc}
-                            className="group flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition-all hover:border-[#7c3aed] hover:bg-purple-50/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5a00b8] disabled:opacity-50"
-                          >
-                            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-purple-50 text-[#5a00b8] transition-colors group-hover:bg-[#5a00b8] group-hover:text-white">
-                              <Icon className="h-4 w-4" />
-                            </span>
-                            <span className="text-[11.5px] font-bold leading-snug text-slate-800 group-hover:text-[#5a00b8]">
-                              {topic.label}
-                            </span>
-                            <span className="line-clamp-2 text-[10px] leading-snug text-slate-400">{topic.desc}</span>
-                          </button>
-                        );
-                      })}
+                {messages.length <= 1 && !loading && (
+                  <div className="mt-1">
+                    <div className="mb-2 text-[0.72rem] font-semibold uppercase tracking-[0.05em] text-[#191b30]/60">
+                      Quick Questions
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {STARTER_CHIPS.map((chip) => (
+                        <button
+                          key={chip.label}
+                          type="button"
+                          onClick={() => handleTopicClick(chip.query)}
+                          disabled={loading}
+                          className="cursor-pointer rounded-full border border-slate-900/20 bg-white px-3 py-1.5 text-left text-[0.76rem] font-medium text-[#3e4669] transition-all hover:border-[#3B0080] hover:text-[#3B0080] disabled:opacity-50"
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}
@@ -1118,8 +1191,13 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
 
                 {loading && (
                   <div className="flex items-start gap-2.5">
-                    <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#7c3aed] to-[#5a00b8] text-white shadow-sm">
-                      <Bot className="h-4 w-4" />
+                    <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-purple-100 bg-white shadow-xs">
+                      <img
+                        src="/favicon.png"
+                        alt="IndoFleet"
+                        className="h-4 w-4 object-contain"
+                        draggable="false"
+                      />
                     </span>
                     <div className="flex items-center gap-1 rounded-2xl rounded-tl-md border border-slate-200 bg-white px-4 py-3.5 shadow-sm">
                       {[0, 150, 300].map((delay) => (

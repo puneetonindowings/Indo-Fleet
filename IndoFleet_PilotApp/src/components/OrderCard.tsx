@@ -209,7 +209,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
         </View>
         <View style={styles.specItem}>
           <Package size={13} color="#64748B" />
-          <Text style={styles.specLabel}>Consignment:</Text>
+          <Text style={styles.specLabel}>Order:</Text>
           <Text style={styles.specValue}>{totalDroneCount} Drone{totalDroneCount > 1 ? 's' : ''}</Text>
         </View>
       </View>
@@ -306,7 +306,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
                 if (!isAllHubInspected) {
                   Alert.alert(
                     'Hub Drone Inspection Required',
-                    `Please inspect all ${totalDroneCount} cargo drone airframes at the Hub before accepting the order.`,
+                    `Please check all ${totalDroneCount} drones at the Hub before accepting the order.`,
                     [
                       {
                         text: 'Inspect at Hub',
@@ -359,7 +359,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
                   <ShieldCheck size={16} color="#4F46E5" />
                   <Text style={styles.sortieSummaryTitle} numberOfLines={1}>
-                    Sortie Drones ({inspectedList.length}/{totalDroneCount})
+                    Order Drones ({inspectedList.length}/{totalDroneCount})
                   </Text>
                 </View>
                 <View style={[styles.sortieBadge, isAllInspected ? styles.sortieBadgeReady : styles.sortieBadgePending]}>

@@ -969,7 +969,7 @@ const OrderDetailsModal: React.FC<{ order: any; onClose: () => void }> = ({ orde
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <div className="p-3 bg-white rounded-xl border border-slate-200">
               <span className="text-[10px] text-emerald-600 font-bold uppercase block">Origin Dispatch Hub</span>
-              <p className="font-bold text-slate-900 mt-1">{order.pickup_address || 'IndoFleet Dispatch Center, Noida Sector 62'}</p>
+              <p className="font-bold text-slate-900 mt-1">{order.pickup_address || 'A-21, Sector 60, Noida, Gautam Buddha Nagar, Uttar Pradesh 201301'}</p>
             </div>
             <div className="p-3 bg-white rounded-xl border border-slate-200">
               <span className="text-[10px] text-rose-600 font-bold uppercase block">Destination Delivery Point</span>

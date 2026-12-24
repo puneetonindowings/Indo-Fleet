@@ -68,10 +68,15 @@ export const AnalyticsDashboard: React.FC<Props> = ({ currentUser, onQuickAction
     setLoading(true);
     setError('');
     try {
+      const authHeaders = {
+        Authorization: `Bearer ${localStorage.getItem('iw_delivery_token') || ''}`
+      };
       const [res, insRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/api/delivery/analytics?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`),
+        fetch(`${API_BASE_URL}/api/delivery/analytics?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`, {
+          headers: authHeaders
+        }),
         fetch(`${API_BASE_URL}/api/delivery/inspections/stats`, {
-          headers: { Authorization: `Bearer ${localStorage.getItem('iw_delivery_token') || ''}` }
+          headers: authHeaders
         }).catch(() => null)
       ]);
       if (!res.ok) throw new Error(`Analytics request failed (${res.status})`);

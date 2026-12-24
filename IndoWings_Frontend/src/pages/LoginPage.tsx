@@ -346,6 +346,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
       }
 
       setVerifiedEmailUser(data);
+      if (data?.role === 'customer') {
+        setEmailAuthMode('password');
+      }
       setPassword('');
       setError('');
     } catch {
@@ -369,7 +372,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
     setError('');
 
     try {
-      const res = await fetch(`${API_BASE_URL}/api/delivery/auth/verify-password-and-send-otp`, {
+      const isCustomer = verifiedEmailUser?.role === 'customer';
+      const endpoint = isCustomer
+        ? `${API_BASE_URL}/api/delivery/auth/login`
+        : `${API_BASE_URL}/api/delivery/auth/verify-password-and-send-otp`;
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: cleanEmail, password: cleanPass }),
@@ -378,6 +385,21 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
       const data = await res.json();
       if (!res.ok) {
         setError(data.error || 'Access Denied: Invalid account password.');
+        return;
+      }
+
+      if (isCustomer && data.token && data.user) {
+        if (data.must_change_password) {
+          setPendingUser(data.user);
+          setPendingToken(data.token);
+          setShowFirstTimeModal(true);
+          setFtChannel('email');
+          return;
+        }
+        localStorage.setItem('iw_delivery_token', data.token);
+        localStorage.setItem('iw_delivery_user', JSON.stringify(data.user));
+        onSuccess(data.user, data.token);
+        routeByRole(data.user);
         return;
       }
 
@@ -420,6 +442,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
       }
 
       setVerifiedPhoneUser(data);
+      if (data?.role === 'customer') {
+        setPhoneAuthMode('password');
+      }
       setPassword('');
       setError('');
     } catch {
@@ -443,7 +468,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
     setError('');
 
     try {
-      const res = await fetch(`${API_BASE_URL}/api/delivery/auth/verify-password-and-send-otp`, {
+      const isCustomer = verifiedPhoneUser?.role === 'customer';
+      const endpoint = isCustomer
+        ? `${API_BASE_URL}/api/delivery/auth/login`
+        : `${API_BASE_URL}/api/delivery/auth/verify-password-and-send-otp`;
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: cleanPhone, password: cleanPass }),
@@ -452,6 +481,21 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onSuccess }) =
       const data = await res.json();
       if (!res.ok) {
         setError(data.error || 'Access Denied: Invalid credentials or password.');
+        return;
+      }
+
+      if (isCustomer && data.token && data.user) {
+        if (data.must_change_password) {
+          setPendingUser(data.user);
+          setPendingToken(data.token);
+          setShowFirstTimeModal(true);
+          setFtChannel('email');
+          return;
+        }
+        localStorage.setItem('iw_delivery_token', data.token);
+        localStorage.setItem('iw_delivery_user', JSON.stringify(data.user));
+        onSuccess(data.user, data.token);
+        routeByRole(data.user);
         return;
       }
 

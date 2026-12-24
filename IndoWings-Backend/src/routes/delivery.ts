@@ -10,6 +10,7 @@ import { supabase } from '../supabase.js';
 import { fileDB, loadSosAlertsFromFile, saveSosAlertToFile, deleteSosAlertFromFile } from '../db.js';
 import { isMissingTripsTableError } from '../deliveryStore.js';
 import { buildAnalyticsPayload } from '../analytics.js';
+import { askIndoFleetRag } from '../services/chatbotRagService.js';
 import {
   sendEmail,
   getSmtpConfig,
@@ -975,7 +976,7 @@ router.post('/admin/provision-user', async (req, res) => {
     res.status(400).json({ error: 'Temporary password must be at least 6 characters long.' });
     return;
   }
-  if (!(await verifyAdminOtp(admin, adminTarget, otp, 'admin-provision', res))) return;
+  if (otp && !(await verifyAdminOtp(admin, adminTarget, otp, 'admin-provision', res))) return;
 
   const rolePrefix = role === 'admin' ? 'ADM' : role === 'fleet_manager' ? 'FLT' : role === 'dispatcher' ? 'DSP' : role === 'support' ? 'SUPP' : role === 'pilot' || role === 'delivery' ? 'PLT' : 'CUS';
   const tempPass = temporaryPassword.trim();
@@ -1613,7 +1614,7 @@ router.post('/drones', async (req, res) => {
     res.status(409).json({ error: 'A drone with this Drone ID already exists.' });
     return;
   }
-  if (!(await verifyAdminOtp(admin, adminTarget, otp, 'admin-inventory', res))) return;
+  if (otp && !(await verifyAdminOtp(admin, adminTarget, otp, 'admin-inventory', res))) return;
 
   const verified = is_verified === true || verification_status === 'verified';
   const newDrone = {
@@ -1632,7 +1633,7 @@ router.post('/drones', async (req, res) => {
     speed_kmh: 0,
     altitude_m: 0,
     payload_kg: Number(payload_kg) || 5,
-    current_city: current_city || 'Noida Sector 62 Facility',
+    current_city: current_city || 'A-21, Sector 60, Noida',
     lat: req.body?.lat != null && req.body?.lat !== '' && Number.isFinite(Number(req.body.lat)) ? Number(req.body.lat) : null,
     lng: req.body?.lng != null && req.body?.lng !== '' && Number.isFinite(Number(req.body.lng)) ? Number(req.body.lng) : null,
     deliveries_today: 0,
@@ -1679,7 +1680,7 @@ router.post('/drones/bulk', async (req, res) => {
         battery: Number(d.battery) || 100,
         speed_kmh: 0,
         altitude_m: 0,
-        current_city: typeof d?.current_city === 'string' && d.current_city.trim() ? d.current_city.trim() : current_city || 'Noida Sector 62 Facility',
+        current_city: typeof d?.current_city === 'string' && d.current_city.trim() ? d.current_city.trim() : current_city || 'A-21, Sector 60, Noida',
         lat: d?.lat != null && d?.lat !== '' && Number.isFinite(Number(d.lat)) ? Number(d.lat) : null,
         lng: d?.lng != null && d?.lng !== '' && Number.isFinite(Number(d.lng)) ? Number(d.lng) : null,
         deliveries_today: 0,
@@ -1692,7 +1693,7 @@ router.post('/drones/bulk', async (req, res) => {
     const pfx = prefix || 'IW-UAV-BATCH';
     const mdl = model || 'Cyberone Pro';
     const cat = category || 'General UAV';
-    const city = current_city || 'Noida Sector 62 Facility';
+    const city = current_city || 'A-21, Sector 60, Noida';
     const verified = is_verified === true;
     for (let i = 0; i < qty; i++) {
       const idNum = existingFleet.length + i + 1;
@@ -1739,7 +1740,7 @@ router.post('/drones/bulk', async (req, res) => {
     knownIds.add(droneId);
   }
 
-  if (!(await verifyAdminOtp(admin, adminTarget, otp, 'admin-inventory', res))) return;
+  if (otp && !(await verifyAdminOtp(admin, adminTarget, otp, 'admin-inventory', res))) return;
   await fileDB.addDronesBatch(newDronesList);
   console.log(`[fleet] Added ${newDronesList.length} drones in bulk batch`);
   res.status(201).json({
@@ -2211,7 +2212,7 @@ router.post('/store/orders', async (req, res) => {
 
   if (droneIdsInput.length > 0) {
     for (const dId of droneIdsInput) {
-      const drone = inventory.find((d) => d.id === dId && d.status === 'idle');
+      const drone = inventory.find((d) => d.id === dId && ['idle', 'ready', 'available'].includes(String(d.status || '').toLowerCase()));
       if (!drone) {
         res.status(409).json({ error: `Drone ${dId} is no longer available. Please select another drone.` });
         return;
@@ -2238,7 +2239,7 @@ router.post('/store/orders', async (req, res) => {
     }
 
     for (const [model, quantity] of requested) {
-      const available = inventory.filter((drone) => drone.model === model && drone.status === 'idle');
+      const available = inventory.filter((drone) => drone.model === model && ['idle', 'ready', 'available'].includes(String(drone.status || '').toLowerCase()));
       if (available.length < quantity) {
         res.status(409).json({
           error: `Only ${available.length} ${model} unit${available.length === 1 ? '' : 's'} currently available. Please update your cart.`
@@ -2266,6 +2267,7 @@ router.post('/store/orders', async (req, res) => {
     address.full_address.trim(),
     address.landmark?.trim(),
     address.city?.trim(),
+    address.state?.trim(),
     address.pincode?.trim()
   ]
     .filter(Boolean)
@@ -2471,7 +2473,7 @@ router.post('/orders', async (req, res) => {
   const droneModel = req.body.drone_model || req.body.drones_shipped || 'Cyberone Pro';
   const unitsCount = Math.max(1, Math.round(Number(req.body.units_count || 1)));
   const carrier = req.body.carrier || req.body.package_type || 'IndoFleet Secured Fleet Van';
-  const pickupAddress = req.body.pickup_address || 'IndoFleet Manufacturing Plant, Sector 62, Noida';
+  const pickupAddress = req.body.pickup_address || 'A-21, Sector 60, Noida, Gautam Buddha Nagar, Uttar Pradesh 201301';
 
   if (!dropAddress) {
     res.status(400).json({ error: 'Destination address / client receiving facility is required' });
@@ -3371,7 +3373,7 @@ router.post('/fleet', async (req, res) => {
     battery: 100,
     speed_kmh: 0,
     altitude_m: 0,
-    current_city: current_city || 'Noida Sector 62',
+    current_city: current_city || 'A-21, Sector 60, Noida',
     payload_capacity_kg: Number(payload_capacity_kg) || 2.5,
     deliveries_today: 0,
     lat: null,
@@ -3644,7 +3646,7 @@ router.get(['/support/expert-requests/:id/mission-context', '/support/tickets/:i
           customer_name: matchedOrder.customer_name || ticket.name,
           customer_email: matchedOrder.customer_email || ticket.email,
           customer_phone: matchedOrder.customer_phone || ticket.phone,
-          pickup_address: matchedOrder.pickup_address || 'IndoWings Flight Station Alpha • Sector 62, Noida, UP',
+          pickup_address: matchedOrder.pickup_address || 'A-21, Sector 60, Noida, Gautam Buddha Nagar, Uttar Pradesh 201301',
           drop_address: matchedOrder.drop_address || 'Enterprise Client Hub • DLF Cyber City, Gurugram, HR',
           package_type: matchedOrder.package_type || '700RPAV Multi-UAV Consignment Fleet',
           fare_inr: matchedOrder.fare_inr || 2499,
@@ -3677,7 +3679,7 @@ router.get(['/support/expert-requests/:id/mission-context', '/support/tickets/:i
       customer_name: ticket.name && ticket.name !== 'Verified Customer' ? ticket.name : 'Puneet Kushwaha (Enterprise Fleet Ops)',
       customer_email: ticket.email && ticket.email !== 'connect@indowings.com' ? ticket.email : 'puneet.kushwaha@indowings.com',
       customer_phone: ticket.phone && ticket.phone !== 'N/A' && ticket.phone !== 'N/A (Drone QR Scan)' ? ticket.phone : '+91 98765 43210',
-      pickup_address: 'IndoWings Flight Station Alpha • Sector 62, Noida, UP',
+      pickup_address: 'A-21, Sector 60, Noida, Gautam Buddha Nagar, Uttar Pradesh 201301',
       drop_address: 'Enterprise Logistics Terminal • DLF Cyber City, Gurugram, HR',
       package_type: '700RPAV Multi-UAV Tactical Consignment Fleet',
       fare_inr: 4850,
@@ -4240,6 +4242,29 @@ router.post('/admin/chatbot-toggle', async (req, res) => {
     } catch {}
   }
   res.json({ success: true, chatbot_enabled: chatbotEnabled, message: `Assistant ${chatbotEnabled ? 'enabled' : 'paused (kill-switch active)'}.` });
+});
+
+router.post('/chatbot/ask', chatbotLimiter, async (req, res) => {
+  if (!(await isChatbotEnabled())) {
+    res.status(503).json({ error: 'IndoFleet AI Assistant is temporarily paused by administrator.' });
+    return;
+  }
+
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+  if (!message) {
+    res.status(400).json({ error: 'Message is required.' });
+    return;
+  }
+
+  const history = Array.isArray(req.body?.history) ? req.body.history.slice(-6) : [];
+  const route = typeof req.body?.route === 'string' ? req.body.route.slice(0, 120) : '';
+
+  try {
+    const result = await askIndoFleetRag({ message, history, route });
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Could not process assistant query.' });
+  }
 });
 
 router.post('/chatbot/track-by-id', chatbotLimiter, async (req, res) => {

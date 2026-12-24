@@ -71,9 +71,13 @@ export const AppReleaseConsole: React.FC = () => {
     setError('');
 
     try {
+      const token = localStorage.getItem('iw_delivery_token') || localStorage.getItem('iw_token') || '';
       const res = await fetch(`${API_BASE_URL}/api/delivery/app-release`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
           version: version.trim(),
           release_notes: releaseNotes.trim(),
@@ -238,7 +242,7 @@ export const AppReleaseConsole: React.FC = () => {
         </div>
 
 
-        <div className="bg-purple-50/70 border border-purple-100 rounded-xl p-4 flex items-center justify-between">
+        <div className="bg-purple-50/70 border border-purple-100 rounded-xl p-4 flex items-center">
           <div className="flex items-center gap-3">
             <input
               type="checkbox"
@@ -248,12 +252,9 @@ export const AppReleaseConsole: React.FC = () => {
               className="w-4 h-4 text-[#5a00b8] rounded border-slate-300 focus:ring-purple-500 cursor-pointer"
             />
             <label htmlFor="notifyPartners" className="text-xs font-bold text-[#0f172a] cursor-pointer">
-              Send Automated Email Notification (Resend) to all Delivery Partners
+              Send Email Update to all Delivery Partners
             </label>
           </div>
-          <span className="text-[11px] font-semibold text-[#5a00b8] bg-purple-100 px-2.5 py-0.5 rounded-full">
-            Resend Email API
-          </span>
         </div>
 
 

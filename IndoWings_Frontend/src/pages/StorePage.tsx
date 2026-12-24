@@ -28,6 +28,7 @@ import {
 import { API_BASE_URL } from '../config/api';
 import { DeliveryUser, SavedAddress } from '../types';
 import PhoneInput from '../components/PhoneInput';
+import { MapLocationPickerModal } from '../components/MapLocationPickerModal';
 
 interface StorePageProps {
   currentUser: DeliveryUser | null;
@@ -57,8 +58,59 @@ interface AddressDraft {
   full_address: string;
   landmark: string;
   city: string;
+  state: string;
   pincode: string;
+  lat?: number;
+  lng?: number;
 }
+
+const INDIAN_STATES_AND_UTS = [
+  'Andaman and Nicobar Islands',
+  'Andhra Pradesh',
+  'Arunachal Pradesh',
+  'Assam',
+  'Bihar',
+  'Chandigarh',
+  'Chhattisgarh',
+  'Dadra and Nagar Haveli and Daman and Diu',
+  'Delhi',
+  'Goa',
+  'Gujarat',
+  'Haryana',
+  'Himachal Pradesh',
+  'Jammu and Kashmir',
+  'Jharkhand',
+  'Karnataka',
+  'Kerala',
+  'Ladakh',
+  'Lakshadweep',
+  'Madhya Pradesh',
+  'Maharashtra',
+  'Manipur',
+  'Meghalaya',
+  'Mizoram',
+  'Nagaland',
+  'Odisha',
+  'Puducherry',
+  'Punjab',
+  'Rajasthan',
+  'Sikkim',
+  'Tamil Nadu',
+  'Telangana',
+  'Tripura',
+  'Uttar Pradesh',
+  'Uttarakhand',
+  'West Bengal'
+];
+
+const matchIndianState = (raw?: string): string => {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) return '';
+  if (clean.includes('delhi') || clean.includes('nct')) return 'Delhi';
+  const exact = INDIAN_STATES_AND_UTS.find(s => s.toLowerCase() === clean);
+  if (exact) return exact;
+  return INDIAN_STATES_AND_UTS.find(s => clean.includes(s.toLowerCase()) || s.toLowerCase().includes(clean)) || '';
+};
 
 const emptyAddress = (user: DeliveryUser | null): AddressDraft => ({
   recipient_name: user?.name || '',
@@ -66,40 +118,17 @@ const emptyAddress = (user: DeliveryUser | null): AddressDraft => ({
   full_address: '',
   landmark: '',
   city: '',
+  state: '',
   pincode: ''
 });
-
-const DRONE_SPECS = [
-  { label: 'Flight Endurance', value: '65', unit: 'Mins', note: 'AMSL cruising' },
-  { label: 'Launch Ceiling', value: '18,000', unit: 'ft', note: 'High altitude' },
-  { label: 'Telemetry Range', value: '10', unit: 'KM', note: 'Line of sight' },
-  { label: 'Max MTOW', value: '5.0', unit: 'Kg', note: '2.2 Kg payload' }
-];
-
-const HARDWARE = [
-  'PPK / RTK Centimetric Precision GPS',
-  'Solid-State Slide & Lock Battery System',
-  'IP 53 Weatherproof All-Terrain Rating',
-  'H7 Edge Flight Computer & UART Hub'
-];
-
-const USE_CASES = [
-  'Tactical surveillance',
-  'High-precision mapping',
-  'Extreme high-altitude delivery',
-  'High-altitude BVLOS operations over mountains',
-  'Near-silent acoustic surveillance',
-  'Rapid multi-payload logistics'
-];
 
 const DEFAULT_IMG = '/images/cyberonemax.png';
 
 const getUnitInfo = (d: StoreDrone) => {
   const info: { label: string; value: string }[] = [];
   if (d.serial_number) info.push({ label: 'Serial', value: d.serial_number });
-  if (d.current_city) info.push({ label: 'Current hub', value: d.current_city });
   if (d.battery !== undefined && d.battery !== null) info.push({ label: 'Battery', value: `${d.battery}%` });
-  if (d.speed_kmh !== undefined && d.speed_kmh !== null) info.push({ label: 'Max speed', value: `${d.speed_kmh} km/h` });
+  if (d.speed_kmh !== undefined && d.speed_kmh !== null && Number(d.speed_kmh) > 0) info.push({ label: 'Max speed', value: `${d.speed_kmh} km/h` });
   return info;
 };
 
@@ -142,7 +171,6 @@ export const StorePage: React.FC<StorePageProps> = ({ currentUser, onNavigate, e
   const [addresses, setAddresses] = useState<SavedAddress[]>(currentUser?.saved_addresses || []);
 
   const [detailDrone, setDetailDrone] = useState<StoreDrone | null>(null);
-  const [productTab, setProductTab] = useState<'specs' | 'applications'>('specs');
   const [copied, setCopied] = useState(false);
 
   const [cart, setCart] = useState<Record<string, StoreDrone>>(() => {
@@ -155,7 +183,65 @@ export const StorePage: React.FC<StorePageProps> = ({ currentUser, onNavigate, e
 
   const [selectedAddressId, setSelectedAddressId] = useState('');
   const [addressDraft, setAddressDraft] = useState<AddressDraft>(() => emptyAddress(currentUser));
+  const [mapPickerOpen, setMapPickerOpen] = useState(false);
+  const [addrSuggestions, setAddrSuggestions] = useState<
+    Array<{ label: string; city: string; state: string; pincode: string; lat: number; lng: number }>
+  >([]);
+  const [addrSuggestLoading, setAddrSuggestLoading] = useState(false);
+  const skipNextSuggestRef = React.useRef(false);
   const [deliveryNotes, setDeliveryNotes] = useState('');
+
+  useEffect(() => {
+    if (skipNextSuggestRef.current) {
+      skipNextSuggestRef.current = false;
+      return;
+    }
+    const q = addressDraft.full_address.trim();
+    if (selectedAddressId || q.length < 3) {
+      setAddrSuggestions([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setAddrSuggestLoading(true);
+      try {
+        const res = await fetch(
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=5&lat=28.6037&lon=77.3661`,
+          { signal: AbortSignal.timeout(4500) }
+        ).catch(() => null);
+        if (!cancelled && res && res.ok) {
+          const data = await res.json();
+          const feats = Array.isArray(data?.features) ? data.features : [];
+          if (feats.length > 0) {
+            setAddrSuggestions(
+              feats.map((f: any) => {
+                const p = f.properties || {};
+                const parts = [p.name, p.street, p.district || p.locality, p.city || p.county, p.state, p.postcode].filter(Boolean);
+                return {
+                  label: Array.from(new Set(parts)).join(', ') || q,
+                  city: String(p.city || p.county || ''),
+                  state: matchIndianState(p.state),
+                  pincode: String(p.postcode || '').replace(/[^0-9]/g, '').slice(0, 6),
+                  lat: Number(f.geometry?.coordinates?.[1] ?? 28.6037),
+                  lng: Number(f.geometry?.coordinates?.[0] ?? 77.3661)
+                };
+              })
+            );
+            return;
+          }
+        }
+        if (!cancelled) setAddrSuggestions([]);
+      } catch {
+        if (!cancelled) setAddrSuggestions([]);
+      } finally {
+        if (!cancelled) setAddrSuggestLoading(false);
+      }
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [addressDraft.full_address, selectedAddressId]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -337,7 +423,6 @@ export const StorePage: React.FC<StorePageProps> = ({ currentUser, onNavigate, e
 
   const handleOpenDetail = (drone: StoreDrone) => {
     setDetailDrone(drone);
-    setProductTab('specs');
     setCopied(false);
     window.history.pushState({}, '', `/store?drone=${drone.id}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -658,6 +743,27 @@ export const StorePage: React.FC<StorePageProps> = ({ currentUser, onNavigate, e
                       )}
                       {!selectedAddress && (
                         <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-100 bg-purple-50/60 px-3.5 py-2.5">
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-slate-800">
+                                {addressDraft.lat && addressDraft.lng
+                                  ? `Pinned on Map (${addressDraft.lat.toFixed(4)}, ${addressDraft.lng.toFixed(4)})`
+                                  : 'Want exact drop pin on map?'}
+                              </p>
+                              <p className="text-[10px] text-slate-500">
+                                Point on the map to auto-fill address &amp; exact GPS coordinates
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setMapPickerOpen(true)}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#5a00b8] px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-[#4a0099] transition-colors"
+                            >
+                              <MapPin className="h-3.5 w-3.5" />
+                              {addressDraft.lat && addressDraft.lng ? 'Change Pin' : 'Pick on Map'}
+                            </button>
+                          </div>
+
                           <div className="grid gap-3 sm:grid-cols-2">
                             <input
                               required
@@ -675,15 +781,49 @@ export const StorePage: React.FC<StorePageProps> = ({ currentUser, onNavigate, e
                               inputClassName="text-xs rounded-xl"
                             />
                           </div>
-                          <textarea
-                            required
-                            value={addressDraft.full_address}
-                            onChange={e => setAddressDraft({ ...addressDraft, full_address: e.target.value })}
-                            placeholder="Facility / Delivery Address"
-                            rows={2}
-                            className={`${inputCls} resize-none`}
-                          />
-                          <div className="grid grid-cols-2 gap-3">
+                          <div className="relative">
+                            <textarea
+                              required
+                              value={addressDraft.full_address}
+                              onChange={e => setAddressDraft({ ...addressDraft, full_address: e.target.value })}
+                              placeholder="Facility / Delivery Address (type 3+ chars for suggestions)"
+                              rows={2}
+                              className={`${inputCls} resize-none`}
+                            />
+                            {addrSuggestLoading && (
+                              <span className="absolute right-3 top-3 text-[10px] font-semibold text-[#5a00b8]">
+                                Searching...
+                              </span>
+                            )}
+                            {addrSuggestions.length > 0 && (
+                              <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-52 overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-xl">
+                                {addrSuggestions.map((s, idx) => (
+                                  <button
+                                    key={idx}
+                                    type="button"
+                                    onClick={() => {
+                                      skipNextSuggestRef.current = true;
+                                      setAddressDraft(prev => ({
+                                        ...prev,
+                                        full_address: s.label,
+                                        city: s.city || prev.city,
+                                        state: s.state || prev.state,
+                                        pincode: s.pincode || prev.pincode,
+                                        lat: s.lat,
+                                        lng: s.lng
+                                      }));
+                                      setAddrSuggestions([]);
+                                    }}
+                                    className="flex w-full cursor-pointer items-start gap-2 border-b border-slate-100 px-3.5 py-2.5 text-left text-xs text-slate-700 hover:bg-purple-50 last:border-b-0"
+                                  >
+                                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#5a00b8]" />
+                                    <span className="line-clamp-2 font-medium">{s.label}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <input
                               required
                               value={addressDraft.city}
@@ -691,6 +831,22 @@ export const StorePage: React.FC<StorePageProps> = ({ currentUser, onNavigate, e
                               placeholder="City"
                               className={`${inputCls} min-w-0`}
                             />
+                            <div className="relative min-w-0">
+                              <select
+                                required
+                                value={addressDraft.state}
+                                onChange={e => setAddressDraft({ ...addressDraft, state: e.target.value })}
+                                className={`${inputCls} appearance-none pr-8 cursor-pointer`}
+                              >
+                                <option value="">Select State / UT *</option>
+                                {INDIAN_STATES_AND_UTS.map(st => (
+                                  <option key={st} value={st}>
+                                    {st}
+                                  </option>
+                                ))}
+                              </select>
+                              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                            </div>
                             <input
                               required
                               value={addressDraft.pincode}
@@ -784,6 +940,27 @@ export const StorePage: React.FC<StorePageProps> = ({ currentUser, onNavigate, e
             </div>
           )}
         </div>
+
+        <MapLocationPickerModal
+          isOpen={mapPickerOpen}
+          initialLat={addressDraft.lat}
+          initialLng={addressDraft.lng}
+          onClose={() => setMapPickerOpen(false)}
+          onConfirm={(picked) => {
+            skipNextSuggestRef.current = true;
+            setAddrSuggestions([]);
+            setAddressDraft(prev => ({
+              ...prev,
+              full_address: picked.full_address,
+              city: picked.city || prev.city,
+              state: matchIndianState(picked.state) || prev.state,
+              pincode: picked.pincode || prev.pincode,
+              lat: picked.lat,
+              lng: picked.lng
+            }));
+            setMapPickerOpen(false);
+          }}
+        />
       </div>
     );
   }
@@ -791,21 +968,6 @@ export const StorePage: React.FC<StorePageProps> = ({ currentUser, onNavigate, e
 
 
   const detailInfo = detailDrone ? getUnitInfo(detailDrone) : [];
-
-  const renderChips = (drone: StoreDrone) => (
-    <div className="flex flex-wrap gap-1.5">
-      {drone.category && (
-        <span className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-purple-50 px-2.5 py-0.5 text-[10px] font-bold text-[#5a00b8]">
-          {drone.category}
-        </span>
-      )}
-      {drone.current_city && (
-        <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[10px] font-semibold text-slate-600">
-          <MapPin className="h-3 w-3" /> {drone.current_city}
-        </span>
-      )}
-    </div>
-  );
 
   const renderActions = (drone: StoreDrone) => {
     const isSelected = Boolean(cart[drone.id]);
@@ -886,7 +1048,6 @@ export const StorePage: React.FC<StorePageProps> = ({ currentUser, onNavigate, e
             {drone.model || '700RPAV'}
           </h3>
           <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">Surveillance, Mapping &amp; Delivery UAV</p>
-          <div className="mt-3">{renderChips(drone)}</div>
           <div className="mt-auto grid grid-cols-2 gap-2 pt-4">{renderActions(drone)}</div>
         </div>
       </article>
@@ -922,7 +1083,6 @@ export const StorePage: React.FC<StorePageProps> = ({ currentUser, onNavigate, e
               <span className="truncate rounded-lg border border-purple-100 bg-purple-50 px-2 py-0.5 font-mono text-[11px] font-bold text-[#5a00b8]">
                 {drone.id}
               </span>
-              {renderChips(drone)}
             </div>
             <h3 className="mt-1 truncate text-sm font-black text-slate-900 group-hover:text-[#5a00b8]">
               {drone.model || '700RPAV'}
@@ -1289,16 +1449,6 @@ export const StorePage: React.FC<StorePageProps> = ({ currentUser, onNavigate, e
                 <span className="rounded-xl border border-purple-100 bg-purple-50 px-3 py-1 font-mono text-xs font-bold text-[#5a00b8]">
                   {detailDrone.id}
                 </span>
-                {detailDrone.category && (
-                  <span className="rounded-xl border border-purple-200 bg-purple-50/70 px-2.5 py-1 text-xs font-bold text-[#5a00b8]">
-                    {detailDrone.category}
-                  </span>
-                )}
-                {detailDrone.current_city && (
-                  <span className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600">
-                    <MapPin className="h-3.5 w-3.5 text-slate-400" /> {detailDrone.current_city}
-                  </span>
-                )}
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -1368,70 +1518,52 @@ export const StorePage: React.FC<StorePageProps> = ({ currentUser, onNavigate, e
 
               <div className="space-y-5">
                 <div>
-                  <span className="mb-1 block text-[11px] font-bold text-[#5a00b8]">Tactical UAV</span>
+                  <span className="mb-1 block text-[11px] font-bold text-[#5a00b8]">IndoFleet Unit</span>
                   <h2 className="text-2xl font-black tracking-tight text-slate-900">
-                    {detailDrone.model || '700RPAV Tactical Aircraft'}
+                    {detailDrone.model || '700RPAV'}
                   </h2>
                   <p className="mt-1.5 text-sm leading-relaxed text-slate-500">
-                    Tactical surveillance, high-precision mapping and extreme high-altitude delivery quadcopter UAV.
+                    Ready for order booking, pre-dispatch quality check, and live road tracking.
                   </p>
                 </div>
 
-
-                <div className="grid grid-cols-2 gap-2">
-                  {DRONE_SPECS.map(s => (
-                    <div key={s.label} className="rounded-xl border border-purple-100 bg-purple-50/60 p-3">
-                      <p className="text-[10px] font-bold text-purple-700">{s.label}</p>
-                      <p className="mt-0.5 text-lg font-black tabular-nums text-slate-900">
-                        {s.value}
-                        <span className="ml-1 text-xs font-bold text-[#5a00b8]">{s.unit}</span>
-                      </p>
-                      <p className="text-[10px] text-slate-500">{s.note}</p>
-                    </div>
-                  ))}
-                </div>
-
-
-                <div>
-                  <div className="flex border-b border-slate-200" role="tablist">
-                    {([
-                      ['specs', 'Specifications'],
-                      ['applications', 'Use Cases']
-                    ] as const).map(([key, label]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        role="tab"
-                        aria-selected={productTab === key}
-                        onClick={() => setProductTab(key)}
-                        className={`cursor-pointer border-b-2 px-3 pb-2 text-xs font-bold transition-all ${
-                          productTab === key
-                            ? 'border-[#5a00b8] text-[#5a00b8]'
-                            : 'border-transparent text-slate-500 hover:text-slate-800'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-xl border border-purple-100 bg-purple-50/60 p-3">
+                    <p className="text-[10px] font-bold text-purple-700">Verification</p>
+                    <p className="mt-0.5 text-sm font-black text-slate-900">
+                      {detailDrone.is_verified || detailDrone.verification_status === 'verified' ? 'Verified' : 'Pending'}
+                    </p>
                   </div>
-
-                  <ul className="space-y-2 py-3 text-sm text-slate-600">
-                    {productTab === 'specs' &&
-                      HARDWARE.map(h => (
-                        <li key={h} className="flex items-center gap-2">
-                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
-                          {h}
-                        </li>
-                      ))}
-                    {productTab === 'applications' &&
-                      USE_CASES.map(u => (
-                        <li key={u} className="flex items-center gap-2">
-                          <Compass className="h-4 w-4 shrink-0 text-[#5a00b8]" />
-                          {u}
-                        </li>
-                      ))}
-                  </ul>
+                  <div className="rounded-xl border border-purple-100 bg-purple-50/60 p-3">
+                    <p className="text-[10px] font-bold text-purple-700">Availability</p>
+                    <p className="mt-0.5 text-sm font-black text-slate-900">Ready to Book</p>
+                  </div>
+                  <div className="rounded-xl border border-purple-100 bg-purple-50/60 p-3">
+                    <p className="text-[10px] font-bold text-purple-700">Battery</p>
+                    <p className="mt-0.5 text-sm font-black tabular-nums text-slate-900">
+                      {detailDrone.battery !== undefined && detailDrone.battery !== null ? `${detailDrone.battery}%` : '100%'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-purple-100 bg-purple-50/60 p-3">
+                    <p className="text-[10px] font-bold text-purple-700">QR Sticker</p>
+                    <p className="mt-0.5 text-sm font-black text-slate-900">Linked &amp; Active</p>
+                  </div>
                 </div>
+
+                <ul className="space-y-2 border-t border-slate-100 pt-3 text-sm text-slate-600">
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                    Pre-dispatch quality check before handover
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                    Live GPS road tracking after dispatch
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                    6-digit Email OTP verification at delivery
+                  </li>
+                </ul>
 
 
                 <div className="grid grid-cols-2 gap-3">

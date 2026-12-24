@@ -142,7 +142,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
   const [newDroneImage, setNewDroneImage] = useState('');
   const [newDroneCategory, setNewDroneCategory] = useState('');
   const [newDroneIsVerified, setNewDroneIsVerified] = useState(false);
-  const [newDroneCity, setNewDroneCity] = useState('Noida Sector 62 Plant');
+  const [newDroneCity, setNewDroneCity] = useState('A-21, Sector 60, Noida');
   const [newDroneBattery, setNewDroneBattery] = useState(100);
   const [newDronePayload, setNewDronePayload] = useState(5);
 
@@ -158,7 +158,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
   const [bulkModel, setBulkModel] = useState('700RPAV');
   const [bulkCategory, setBulkCategory] = useState('General UAV');
   const [bulkPrefix, setBulkPrefix] = useState('INW-700RPAV');
-  const [bulkCity, setBulkCity] = useState('Noida Sector 62 Plant');
+  const [bulkCity, setBulkCity] = useState('A-21, Sector 60, Noida');
   const [bulkIsVerified, setBulkIsVerified] = useState(false);
   const [bulkRows, setBulkRows] = useState<DroneImportRow[]>([]);
   const [bulkManualRows, setBulkManualRows] = useState('');
@@ -1890,7 +1890,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                     <div>
                       <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Total Fleet</span>
                       <h4 className="text-3xl font-black text-slate-900 mt-0.5 tracking-tight">{drones.length}</h4>
-                      <p className="text-xs text-purple-700 font-medium mt-0.5">Central Inventory</p>
+                      <p className="text-xs text-purple-700 font-medium mt-0.5">All Drones</p>
                     </div>
                     <div className="w-12 h-12 rounded-2xl bg-purple-50 text-[#5a00b8] flex items-center justify-center font-black shrink-0 border border-purple-100 shadow-2xs">
                       <Truck className="w-6 h-6" />
@@ -1912,7 +1912,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                     <div>
                       <p className={`text-[10px] font-black uppercase tracking-widest ${
                         sortieReadyDronesCount > 0 ? 'text-emerald-700' : 'text-amber-800'
-                      }`}>Sortie-Ready</p>
+                      }`}>Ready to Use</p>
                       <h4 className={`text-3xl font-black mt-0.5 tracking-tight ${
                         sortieReadyDronesCount > 0 ? 'text-emerald-950' : 'text-slate-800'
                       }`}>{sortieReadyDronesCount}</h4>
@@ -1945,7 +1945,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                         <span className="px-1.5 py-0.2 text-[9px] font-extrabold bg-purple-200 text-purple-800 rounded-md">LIVE</span>
                       </div>
                       <h4 className="text-3xl font-black text-purple-950 mt-0.5 tracking-tight">{reservedDronesCount}</h4>
-                      <p className="text-xs text-purple-600 font-medium mt-0.5">Assigned to sorties</p>
+                      <p className="text-xs text-purple-600 font-medium mt-0.5">Assigned to orders</p>
                     </div>
                     <div className="w-12 h-12 rounded-2xl bg-purple-50 text-[#5a00b8] flex items-center justify-center font-black shrink-0 border border-purple-100 shadow-2xs">
                       <ShoppingBag className="w-6 h-6" />
@@ -1967,7 +1967,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                     <div>
                       <span className="text-[10px] font-black uppercase tracking-widest text-amber-700">Maintenance</span>
                       <h4 className="text-3xl font-black text-amber-950 mt-0.5 tracking-tight">{maintenanceDronesCount}</h4>
-                      <p className="text-xs text-amber-600 font-medium mt-0.5">Grounded for service</p>
+                      <p className="text-xs text-amber-600 font-medium mt-0.5">In Service</p>
                     </div>
                     <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center font-black shrink-0 border border-amber-100 shadow-2xs">
                       <Wrench className="w-6 h-6" />
@@ -1980,9 +1980,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
 
                   <div className="bg-white border border-slate-200/90 rounded-3xl p-5 shadow-xs flex items-center justify-between">
                     <div>
-                      <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Verified Hardware IDs</span>
+                      <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Verified Drones</span>
                       <h4 className="text-2xl font-black text-slate-900 mt-0.5 tracking-tight font-mono">{verifiedDronesCount} <span className="text-sm font-semibold text-slate-400">/ {drones.length}</span></h4>
-                      <p className="text-xs text-purple-700 font-medium mt-0.5">Tamper-Proof QR Linked</p>
+                      <p className="text-xs text-purple-700 font-medium mt-0.5">QR Sticker Linked</p>
                     </div>
                     <div className="w-12 h-12 rounded-2xl bg-purple-50 text-[#5a00b8] flex items-center justify-center font-black shrink-0 border border-purple-100 shadow-2xs">
                       <Shield className="w-6 h-6" />
@@ -1994,7 +1994,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                     <div>
                       <span className="text-[10px] font-black uppercase tracking-widest text-emerald-700">Inspections Passed</span>
                       <h4 className="text-2xl font-black text-emerald-950 mt-0.5 tracking-tight font-mono">{inspectionStats.passedCount}</h4>
-                      <p className="text-xs text-emerald-600 font-medium mt-0.5">Zero-Defect Certified</p>
+                      <p className="text-xs text-emerald-600 font-medium mt-0.5">Checked &amp; Ready</p>
                     </div>
                     <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-black shrink-0 border border-emerald-100 shadow-2xs">
                       <ShieldCheck className="w-6 h-6" />
@@ -2006,7 +2006,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                     <div>
                       <span className="text-[10px] font-black uppercase tracking-widest text-amber-700">Flagged / Review</span>
                       <h4 className="text-2xl font-black text-amber-950 mt-0.5 tracking-tight font-mono">{inspectionStats.failedOrPendingCount}</h4>
-                      <p className="text-xs text-amber-600 font-medium mt-0.5">Needs Assessment</p>
+                      <p className="text-xs text-amber-600 font-medium mt-0.5">Needs Check</p>
                     </div>
                     <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center font-black shrink-0 border border-amber-100 shadow-2xs">
                       <AlertTriangle className="w-6 h-6" />
@@ -2016,7 +2016,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
 
                   <div className="bg-white border border-slate-200/90 rounded-3xl p-5 shadow-xs flex items-center justify-between">
                     <div className="flex-1 mr-2 sm:mr-3">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Airframe Actions</span>
+                      <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Quick Actions</span>
                       <div className="flex flex-wrap items-center gap-2 mt-2">
                         <button
                           type="button"
@@ -2072,7 +2072,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                       className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-slate-50 hover:border-slate-300 focus:outline-none cursor-pointer"
                     >
                       <option value="all">All Fleet UAVs ({drones.length})</option>
-                      <option value="ready">Sortie-Ready ({sortieReadyDronesCount})</option>
+                      <option value="ready">Ready to Use ({sortieReadyDronesCount})</option>
                       <option value="unverified">Pending QC Verification ({unverifiedDronesCount})</option>
                       <option value="reserved">Reserved for Bookings ({reservedDronesCount})</option>
                       <option value="idle">Available / In-Stock ({sortieReadyDronesCount})</option>
@@ -2228,7 +2228,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                                 ) : (
                                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                    <span>Sortie-Ready / In Stock</span>
+                                    <span>Ready / In Stock</span>
                                   </span>
                                 )}
                               </td>
@@ -3345,7 +3345,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                   <div>
                     <h4 className="text-sm font-bold text-slate-900">{drone.model}</h4>
                     <p className="text-xs text-slate-500 font-mono">Serial: {drone.serial_number || drone.id}</p>
-                    <p className="text-[11px] text-slate-400">{drone.category || 'General UAV'} • {drone.current_city || 'Noida Sector 62 Plant'}</p>
+                    <p className="text-[11px] text-slate-400">{drone.category || 'General UAV'} • {drone.current_city || 'A-21, Sector 60, Noida'}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 self-end sm:self-auto">
@@ -3803,7 +3803,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                 <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 shrink-0">
                   Origin Hub
                 </span>
-                <span className="text-slate-700 font-medium">{adminTrackingOrder.pickup_address || 'IndoFleet Central Assembly Hub, Sector 62, Noida'}</span>
+                <span className="text-slate-700 font-medium">{adminTrackingOrder.pickup_address || 'A-21, Sector 60, Noida, Gautam Buddha Nagar, Uttar Pradesh 201301'}</span>
               </div>
               <div className="flex items-start gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200 shrink-0">

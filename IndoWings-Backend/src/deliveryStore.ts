@@ -921,19 +921,22 @@ export const deliveryStore = {
     const droneIds: string[] = order.reserved_inventory_ids || [];
     if (droneIds.length > 0) {
       try {
-        const { data: idleDrones } = await db()
+        const { data: availableDrones } = await db()
           .from('drone_fleet')
-          .select('id, delivery_data')
+          .select('id, status, delivery_data')
           .in('id', droneIds)
-          .eq('status', 'idle');
+          .in('status', ['idle', 'ready', 'available']);
 
-        if (idleDrones && idleDrones.length > 0) {
-          for (const d of idleDrones) {
+        if (availableDrones && availableDrones.length > 0) {
+          for (const d of availableDrones) {
             const meta = d.delivery_data || {};
-            if (meta.qc_status !== 'passed') {
+            const needsStatusNorm = d.status !== 'idle';
+            const needsQcNorm = meta.qc_status !== 'passed';
+            if (needsStatusNorm || needsQcNorm) {
               await db()
                 .from('drone_fleet')
                 .update({
+                  status: 'idle',
                   delivery_data: { ...meta, qc_status: 'passed' }
                 })
                 .eq('id', d.id);

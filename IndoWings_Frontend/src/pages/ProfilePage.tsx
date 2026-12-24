@@ -1538,7 +1538,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, currentUse
                           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                             <div className="w-2 h-2 rounded-full bg-emerald-500"></div> Pickup Origin Location
                           </span>
-                          <p className="font-medium text-[#171222] leading-snug">{order.pickup_address || 'IndoFleet Dispatch Facility Alpha (Sector 62)'}</p>
+                          <p className="font-medium text-[#171222] leading-snug">{order.pickup_address || 'A-21, Sector 60, Noida, Gautam Buddha Nagar, Uttar Pradesh 201301'}</p>
                         </div>
 
 
@@ -2552,7 +2552,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, currentUse
                   onChange={(e) => setFullAddress(e.target.value)}
                   required
                   rows={3}
-                  placeholder="e.g. Tower B, 4th Floor, Sector 62, Electronic City, Noida"
+                  placeholder="e.g. A-21, Sector 60, Noida, Uttar Pradesh 201301"
                   className="w-full px-4 py-3 border border-slate-200 rounded-xl text-sm text-[#171222] focus:outline-none focus:border-[#5a00b8] focus:ring-2 focus:ring-purple-100"
                 />
               </div>
@@ -2794,7 +2794,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate, currentUse
                     <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 mt-1 shrink-0"></div>
                     <div>
                       <span className="font-bold text-slate-700">Origin Facility:</span>
-                      <p className="text-slate-600 mt-0.5">{selectedOrderDetail.pickup_address || 'IndoFleet Regional Dispatch Facility (Sector 62)'}</p>
+                      <p className="text-slate-600 mt-0.5">{selectedOrderDetail.pickup_address || 'A-21, Sector 60, Noida, Gautam Buddha Nagar, Uttar Pradesh 201301'}</p>
                     </div>
                   </div>
                   <div className="flex items-start gap-2.5">

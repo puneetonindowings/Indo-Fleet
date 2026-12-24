@@ -190,7 +190,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ section }) => {
             <p>In accordance with the Information Technology Act, 2000, IT Rules, and DPDP Act 2023, users may contact our Grievance Officer for complaints, data/privacy requests, or unlawful content takedown notices:</p>
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
               <p className="font-bold text-[#171222]">Grievance Officer — IndoFleet / IndoWings Operations</p>
-              <p>Office: Central Operations Plant, Sector 62, Noida, Uttar Pradesh, India</p>
+              <p>Office: A-21, Sector 60, Noida, Gautam Buddha Nagar, Uttar Pradesh 201301, India</p>
               <p>Email: <a href="mailto:connect@indowings.com" className="text-purple-600 hover:underline font-semibold">connect@indowings.com</a> / <a href="mailto:support@indowfleet.com" className="text-purple-600 hover:underline font-semibold">support@indowfleet.com</a></p>
               <p>Phone: <a href="tel:+917669478937" className="text-purple-600 hover:underline font-semibold">+91 7669478937</a> (Toll-Free: 1800 572 7363)</p>
               <p className="text-xs text-slate-500 pt-1">Acknowledgment within 24–48 hours; resolution within 15 days (2-hour urgent takedown for non-consensual intimate deepfakes; 3-hour compliance for court/government orders).</p>

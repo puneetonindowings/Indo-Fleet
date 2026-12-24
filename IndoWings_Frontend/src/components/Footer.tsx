@@ -76,10 +76,10 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, currentUser }) => {
                 </a>
 
                 <h2 className="mt-8 text-3xl sm:text-4xl font-semibold tracking-tight text-white leading-[1.15] max-w-sm">
-                  Deploy Smarter. Track Every Sortie.
+                  Smart Drone Fleet. Live Road Tracking.
                 </h2>
                 <p className="mt-3 text-sm text-slate-400 max-w-sm leading-relaxed">
-                  Enterprise UAV fleet dispatch, QR-verified airframe QC, multi-driver handover &amp; live telemetry across India.
+                  Drone order dispatch, QR drone checks, multi-driver handover &amp; live GPS tracking across India.
                 </p>
 
                 <div className="mt-7 flex flex-wrap items-center gap-3">
@@ -88,7 +88,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, currentUser }) => {
                     onClick={navTo('shop', '/store')}
                     className="inline-flex items-center gap-2 rounded-full bg-[#3b0080] hover:bg-[#4b00a3] text-white px-5 py-2.5 text-sm font-semibold transition-colors shadow-md shadow-black/30 border border-white/10"
                   >
-                    Book Consignment
+                    Book Drones
                     <ArrowRight className="w-4 h-4 text-slate-200" />
                   </a>
                   <a
@@ -103,7 +103,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, currentUser }) => {
 
               <div className="mt-10 flex items-center gap-2.5 text-xs text-slate-400">
                 <span className="inline-flex h-2 w-2 rounded-full bg-emerald-400/90" />
-                <span>Noida Sector 62 Plant &bull; 24/7 Mission Control Active</span>
+                <span>A-21, Sector 60, Noida, UP 201301 &bull; 24/7 Mission Control Active</span>
               </div>
             </div>
 
@@ -205,7 +205,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, currentUser }) => {
                   <ul className="space-y-2.5 text-sm text-slate-400">
                     <li>
                       <a href="/fleet" onClick={navTo('fleet', '/fleet')} className="hover:text-white transition-colors">
-                        QR Airframe Audit
+                        QR Drone Check
                       </a>
                     </li>
                     <li>
@@ -220,7 +220,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, currentUser }) => {
                     </li>
                     <li>
                       <a href="/admin" onClick={navTo('admin', '/admin')} className="hover:text-white transition-colors">
-                        Live SOS Telemetry
+                        Live SOS Alerts
                       </a>
                     </li>
                   </ul>
@@ -295,7 +295,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, currentUser }) => {
                     </li>
                     <li className="inline-flex items-center gap-2 text-slate-500">
                       <MapPin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                      <span>Sector 62, Noida, IN</span>
+                      <span>A-21, Sector 60, Noida, Gautam Buddha Nagar, Uttar Pradesh 201301</span>
                     </li>
                   </ul>
                 </div>

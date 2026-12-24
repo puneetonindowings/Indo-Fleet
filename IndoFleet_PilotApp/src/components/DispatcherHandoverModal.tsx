@@ -101,7 +101,7 @@ export const DispatcherHandoverModal: React.FC<DispatcherHandoverModalProps> = (
 
             <View style={styles.detailRow}>
               <Package size={15} color="#64748B" />
-              <Text style={styles.detailLabel}>Airframe Model:</Text>
+              <Text style={styles.detailLabel}>Drone Model:</Text>
               <Text style={styles.detailValue}>{order.drone_model || '700 RPAV'}</Text>
             </View>
           </View>
@@ -109,7 +109,7 @@ export const DispatcherHandoverModal: React.FC<DispatcherHandoverModalProps> = (
           <View style={styles.infoBanner}>
             <Navigation size={16} color="#3B0080" />
             <Text style={styles.infoText}>
-              Package is loaded. Starting delivery will notify customer and activate live GPS corridor telemetry.
+              Package is loaded. Starting delivery will notify customer and start live GPS tracking.
             </Text>
           </View>
 

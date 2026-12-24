@@ -348,7 +348,7 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
           image_url: newDroneImage,
           is_verified: newDroneIsVerified,
           verification_status: newDroneIsVerified ? 'verified' : 'unverified',
-          current_city: 'Noida Sector 62 Facility',
+          current_city: 'A-21, Sector 60, Noida',
           status: 'idle',
           qc_status: 'passed',
           adminTarget: currentUser?.email || '',
@@ -445,7 +445,7 @@ export const FleetManagerPage: React.FC<FleetManagerPageProps> = ({
           model: bulkModel || '700RPAV',
           category: bulkCategory || 'General UAV',
           prefix: bulkPrefix || 'INW-700RPAV',
-          current_city: 'Noida Sector 62 Facility',
+          current_city: 'A-21, Sector 60, Noida',
           is_verified: bulkIsVerified,
           adminTarget: currentUser?.email || '',
           otp: inventoryOtp.trim()

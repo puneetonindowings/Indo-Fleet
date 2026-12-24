@@ -131,7 +131,7 @@ export const CustomerDeliveryPodModal: React.FC<CustomerDeliveryPodModalProps> =
       Alert.alert(
         '✓ Inspection Verified',
         zeroDefectCertified
-          ? `Airframe ${targetDrone} inspected: 0 Defects Confirmed.\nCustomer & Partner OTP handover are now unlocked.`
+          ? `Drone ${targetDrone} checked: No Defects Found.\nCustomer & Partner OTP handover are now unlocked.`
           : `Inspection logged as ${overallVerdict}. Customer & Partner OTP handover are now unlocked.`
       );
     } catch (err: any) {
@@ -319,7 +319,7 @@ export const CustomerDeliveryPodModal: React.FC<CustomerDeliveryPodModalProps> =
                     <Text style={styles.stepTitle}>Step 1: Drone &amp; Cargo Inspection</Text>
                     <Text style={styles.stepSubtitle} numberOfLines={2}>
                       {isInspectionVerified
-                        ? 'Inspection verified. 0 Defects confirmed on airframe.'
+                        ? 'Drone check verified. No defects found.'
                         : 'Inspect drone & payload before taking Customer & Partner OTP'}
                     </Text>
                   </View>
@@ -338,15 +338,15 @@ export const CustomerDeliveryPodModal: React.FC<CustomerDeliveryPodModalProps> =
                   <View style={styles.checkItem}>
                     <View style={styles.itemHeader}>
                       <QrCode size={13} color="#3B0080" />
-                      <Text style={styles.itemLabel}>Airframe QR Verification</Text>
+                      <Text style={styles.itemLabel}>Drone QR Check</Text>
                     </View>
                     <View style={{ backgroundColor: '#F8FAFC', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', marginTop: 4 }}>
-                      <Text style={{ fontSize: 11, color: '#64748B', fontWeight: '600' }}>Assigned Airframe Drone ID:</Text>
+                      <Text style={{ fontSize: 11, color: '#64748B', fontWeight: '600' }}>Assigned Drone ID:</Text>
                       <Text style={{ fontSize: 15, fontFamily: 'monospace', fontWeight: '900', color: '#0F172A', marginTop: 2 }}>{targetDrone}</Text>
 
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, backgroundColor: '#ECFDF5', padding: 8, borderRadius: 8, borderWidth: 1, borderColor: '#A7F3D0' }}>
                         <Check size={14} color="#059669" />
-                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#059669' }}>Physical QR Scanned &amp; Verified on Consignment</Text>
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#059669' }}>QR Code Scanned &amp; Verified</Text>
                       </View>
                       {onOpenFullScreenInspection && (
                         <TouchableOpacity
@@ -481,8 +481,8 @@ export const CustomerDeliveryPodModal: React.FC<CustomerDeliveryPodModalProps> =
                       </Text>
                       <Text style={styles.zeroDefectDesc}>
                         {zeroDefectCertified
-                          ? 'I certify that parcel was delivered without airframe or motor defects.'
-                          : 'A defect occurred. Airframe will be flagged for maintenance.'}
+                          ? 'I confirm the drone was delivered with no damage.'
+                          : 'Issue found. Drone will be marked for service.'}
                       </Text>
                     </View>
                   </TouchableOpacity>

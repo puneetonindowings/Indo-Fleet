@@ -51,7 +51,7 @@ const getInitialPage = (): Page => {
   if (p.includes('/command-center')) return 'command-center';
   if (p.includes('/platform')) return 'platform';
   if (p.includes('/gcs')) return 'gcs';
-  if (p.includes('/downloads')) return 'downloads';
+  if (p === '/downloads' || p === '/downloads/') return 'downloads';
   if (p.includes('/versions') || p.includes('/release-notes') || p.includes('/release_notes')) return 'versions';
   if (p.includes('/order') || p.includes('/track')) return 'track';
   if (p.includes('/dispatch')) return 'dispatch';

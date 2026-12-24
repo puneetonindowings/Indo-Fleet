@@ -79,7 +79,7 @@ begin
       ),
       updated_at = now()
   where id = any(p_drone_ids)
-    and status = 'idle'
+    and status in ('idle', 'ready', 'available')
     and delivery_data->>'qc_status' = 'passed';
 
   get diagnostics reserved_count = row_count;

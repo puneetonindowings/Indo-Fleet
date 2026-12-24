@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useMemo } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Navigation, ZoomIn, ZoomOut, Layers, Truck, MapPin, Building2, Clock, Route as RouteIcon, Eye, EyeOff, ChevronUp, ChevronDown, AlertTriangle, ExternalLink, Copy, Check } from 'lucide-react';
+import { Navigation, ZoomIn, ZoomOut, Layers, Truck, MapPin, Building2, Route as RouteIcon, Eye, EyeOff, ChevronUp, ChevronDown, AlertTriangle, ExternalLink, Copy, Check } from 'lucide-react';
 import { API_BASE_URL } from '../config/api';
 
 if (typeof (maplibregl as any).setWorkerUrl === 'function') {
@@ -159,7 +159,7 @@ async function fetchRoadRouteData(
   // 2. Direct OSRM mirror 1
   try {
     const url = `https://router.project-osrm.org/route/v1/driving/${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson`;
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (res.ok) {
       const data = await res.json();
       if (data?.routes?.[0]?.geometry?.coordinates?.length) {
@@ -175,7 +175,7 @@ async function fetchRoadRouteData(
   // 3. Direct OSRM mirror 2
   try {
     const url = `https://routing.openstreetmap.de/routed-car/route/v1/driving/${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson`;
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (res.ok) {
       const data = await res.json();
       if (data?.routes?.[0]?.geometry?.coordinates?.length) {
@@ -373,6 +373,8 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
   }, [order, isCancelled, isDelivered, isPending, pickupCoords, dropCoords]);
 
   const [roadCoordinates, setRoadCoordinates] = useState<[number, number][]>([]);
+  const latestRoadCoordsRef = useRef<[number, number][]>([]);
+  latestRoadCoordsRef.current = roadCoordinates;
   const [plannedBaseCoordinates, setPlannedBaseCoordinates] = useState<[number, number][]>([]);
 
   const isOffRoute = useMemo(() => {
@@ -414,7 +416,8 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
       return;
     }
 
-    if (Array.isArray(order?.planned_route_coords) && order.planned_route_coords.length >= 2) {
+    // Only skip OSRM fetch if we already have a detailed multi-point road polyline (> 5 points), not a 2-point straight line
+    if (Array.isArray(order?.planned_route_coords) && order.planned_route_coords.length > 5) {
       setPlannedBaseCoordinates(order.planned_route_coords);
       return;
     }
@@ -426,13 +429,13 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
         if (cancelled || !routeData) return;
 
         setPlannedBaseCoordinates(routeData.coordinates);
-        if (!order?.current_route_coords) {
+        if (!Array.isArray(order?.current_route_coords) || order.current_route_coords.length <= 5) {
           setRoadCoordinates(routeData.coordinates);
           setRoadInfo({ distanceKm: routeData.distanceKm, durationMins: routeData.durationMins });
         }
       } catch (err) {
         if (!cancelled) {
-          setPlannedBaseCoordinates([pickupCoords, dropCoords]);
+          setPlannedBaseCoordinates([]);
         }
       }
     };
@@ -442,7 +445,7 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
   }, [pickupCoords, dropCoords, order?.planned_route_coords]);
 
   useEffect(() => {
-    if (Array.isArray(order?.current_route_coords) && order.current_route_coords.length >= 2) {
+    if (Array.isArray(order?.current_route_coords) && order.current_route_coords.length > 5) {
       setRoadCoordinates(order.current_route_coords);
       if (order?.recalculated_distance_km != null) {
         setRoadInfo({
@@ -465,8 +468,8 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
           setRoadCoordinates(routeData.coordinates);
           setRoadInfo({ distanceKm: routeData.distanceKm, durationMins: routeData.durationMins });
         } catch (err) {
-          if (!cancelled && currentVehicleCoords && dropCoords) {
-            setRoadCoordinates([currentVehicleCoords, dropCoords]);
+          if (!cancelled) {
+            setRoadCoordinates([]);
           }
         }
       };
@@ -514,7 +517,7 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
             properties: {},
             geometry: {
               type: 'LineString',
-              coordinates: roadCoordinates.length >= 2 ? roadCoordinates : [pickupCoords, dropCoords]
+              coordinates: latestRoadCoordsRef.current.length > 2 ? latestRoadCoordsRef.current : []
             }
           }
         });
@@ -617,10 +620,10 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
 
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map) return;
 
-    const source = map.getSource('road-route') as maplibregl.GeoJSONSource;
-    if (source && roadCoordinates.length >= 2) {
+    const source = map.getSource('road-route') as maplibregl.GeoJSONSource | undefined;
+    if (source && roadCoordinates.length > 2) {
       source.setData({
         type: 'Feature',
         properties: {},
@@ -681,7 +684,7 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
     if (hubMarkerRef.current) {
       const hubPopup = hubMarkerRef.current.getPopup();
       if (hubPopup) {
-        hubPopup.setHTML(`<strong>IndoFleet Hub</strong><br/>${escapePopupHtml(order?.pickup_address || 'Sector 62, Noida Operations Plant')}`);
+        hubPopup.setHTML(`<strong>IndoFleet Hub</strong><br/>${escapePopupHtml(order?.pickup_address || 'A-21, Sector 60, Noida, Gautam Buddha Nagar, UP 201301')}`);
       }
     }
     if (dropMarkerRef.current) {
@@ -855,9 +858,6 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
             {hasRealLiveGps && gpsAgeSeconds !== null && !hasFreshLiveGps && (
               <span className="text-slate-500 font-semibold shrink-0">· last fix {gpsAgeSeconds}s ago</span>
             )}
-            {roadInfo.durationMins !== null && (
-              <span className="text-slate-500 font-semibold shrink-0">· ~{roadInfo.durationMins}m ETA</span>
-            )}
             {isOffRoute && (
               <span className="text-amber-700 bg-amber-100 px-1.5 py-0.2 rounded text-[10px] font-black shrink-0">
                 +{Math.max(2, Math.round(deviationMeters / 100))}m delay
@@ -940,25 +940,52 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
                       )}
                     </div>
                     <div className="flex items-center gap-2 text-[10px] text-slate-500 font-semibold mt-0.5">
-                      <span>{order?.order_number ? `#${order.order_number}` : 'Active Delivery'}</span>
+                      <span>{order?.order_number || order?.id ? `#${order.order_number || order.id}` : 'Order'}</span>
                       {order?.customer_name && <span>· {order.customer_name}</span>}
                     </div>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="px-2 py-0.5 rounded-md font-extrabold text-[10px] bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
-                    ON THE WAY
+                  <span
+                    className={`px-2 py-0.5 rounded-md font-extrabold text-[10px] border flex items-center gap-1 ${
+                      isDelivered
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : isCancelled
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : isActiveInFlight
+                            ? 'bg-blue-50 text-blue-700 border-blue-200'
+                            : isPending
+                              ? 'bg-slate-100 text-slate-600 border-slate-200'
+                              : 'bg-purple-50 text-[#5a00b8] border-purple-200'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isDelivered
+                          ? 'bg-emerald-500'
+                          : isCancelled
+                            ? 'bg-rose-500'
+                            : isActiveInFlight
+                              ? 'bg-blue-500 animate-pulse'
+                              : isPending
+                                ? 'bg-slate-400'
+                                : 'bg-[#5a00b8]'
+                      }`}
+                    />
+                    {isDelivered
+                      ? 'DELIVERED'
+                      : isCancelled
+                        ? 'CANCELLED'
+                        : isActiveInFlight
+                          ? 'ON THE WAY'
+                          : isPending
+                            ? 'AWAITING DISPATCH'
+                            : 'ASSIGNED'}
                   </span>
                   {roadInfo.distanceKm !== null && (
                     <span className={`px-2 py-1 rounded-lg font-black text-[11px] border ${isOffRoute ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-blue-50 text-blue-700 border-blue-100'}`}>
                       {roadInfo.distanceKm} km
-                    </span>
-                  )}
-                  {roadInfo.durationMins !== null && (
-                    <span className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-black text-[11px] border border-emerald-100">
-                      ~{roadInfo.durationMins}m
                     </span>
                   )}
                   <button
@@ -991,7 +1018,7 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
                         )}
                       </div>
                       <p className="text-xs font-bold text-slate-900">
-                        {order?.order_number ? `#${order.order_number}` : 'Active Delivery'}
+                        {order?.order_number || order?.id ? `#${order.order_number || order.id}` : 'Order'}
                         {order?.customer_name && <span className="font-normal text-slate-500 ml-1.5">({order.customer_name})</span>}
                       </p>
                     </div>
@@ -1048,12 +1075,6 @@ export const CustomerOrderLiveMap: React.FC<CustomerOrderLiveMapProps> = ({
                       <div className={`flex items-center gap-1.5 font-bold ${isOffRoute ? 'text-amber-700' : 'text-blue-700'}`}>
                         <RouteIcon className={`w-3.5 h-3.5 ${isOffRoute ? 'text-amber-600' : 'text-blue-600'}`} />
                         <span>{roadInfo.distanceKm} km {isOffRoute ? 'redirected' : 'road'}</span>
-                      </div>
-                    )}
-                    {roadInfo.durationMins !== null && (
-                      <div className="flex items-center gap-1.5 text-emerald-700 font-bold">
-                        <Clock className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>~{roadInfo.durationMins} mins drive</span>
                       </div>
                     )}
                     {isOffRoute && (

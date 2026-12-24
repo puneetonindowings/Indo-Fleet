@@ -262,7 +262,7 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
   const [newDroneModel, setNewDroneModel] = useState('700RPAV');
   const [newDroneSerial, setNewDroneSerial] = useState('');
   const [newDroneCategory, setNewDroneCategory] = useState('');
-  const [newDroneCity, setNewDroneCity] = useState('Noida Sector 62 Plant');
+  const [newDroneCity, setNewDroneCity] = useState('A-21, Sector 60, Noida');
   const [newDroneImage, setNewDroneImage] = useState('');
   const [newDroneIsVerified, setNewDroneIsVerified] = useState(false);
   const [bulkCount, setBulkCount] = useState(50);
@@ -486,7 +486,7 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
           model: bulkModel,
           category: bulkCategory,
           serial_number: `${bulkPrefix}-SN-${num}`,
-          current_city: 'Noida Sector 62 Plant',
+          current_city: 'A-21, Sector 60, Noida',
           is_verified: bulkIsVerified,
           verification_status: bulkIsVerified ? 'verified' : 'unverified'
         };
@@ -1366,7 +1366,7 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
                         <div>
                           <p className="text-[10px] font-bold text-slate-400 uppercase">Dispatch Origin Location</p>
                           <p className="font-semibold text-slate-800 leading-tight">
-                            {order.pickup_address || 'IndoFleet Dispatch Facility 01, Sector 62'}
+                            {order.pickup_address || 'A-21, Sector 60, Noida, Gautam Buddha Nagar, Uttar Pradesh 201301'}
                           </p>
                         </div>
                       </div>
@@ -2670,7 +2670,7 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
                   <div>
                     <h4 className="text-sm font-bold text-slate-900">{drone.model}</h4>
                     <p className="text-xs text-slate-500 font-mono">Serial: {drone.serial_number || drone.id}</p>
-                    <p className="text-[11px] text-slate-400">{drone.category || 'General UAV'} • {drone.current_city || 'Noida Sector 62 Plant'}</p>
+                    <p className="text-[11px] text-slate-400">{drone.category || 'General UAV'} • {drone.current_city || 'A-21, Sector 60, Noida'}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 self-end sm:self-auto">
@@ -2886,7 +2886,7 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
                   type="text"
                   value={newDroneCity}
                   onChange={(e) => setNewDroneCity(e.target.value)}
-                  placeholder="e.g. Noida Sector 62 Plant"
+                  placeholder="e.g. A-21, Sector 60, Noida"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-[#3B0080]"
                 />
               </div>
