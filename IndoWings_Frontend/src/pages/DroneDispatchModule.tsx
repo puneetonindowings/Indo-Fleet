@@ -273,6 +273,7 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
   const [inventoryActionLoading, setInventoryActionLoading] = useState(false);
   const [inventoryModalError, setInventoryModalError] = useState('');
+  const [expandedDispatchDrones, setExpandedDispatchDrones] = useState<Record<string, boolean>>({});
 
   const [managingOrder, setManagingOrder] = useState<DispatchOrder | null>(null);
   const [manageAction, setManageAction] = useState<'hold' | 'cancel' | 'reschedule' | 'resume'>('hold');
@@ -857,12 +858,12 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
 
     const uninspected = targetDrones.filter(d => !isDroneDepotInspected(d.id, selectedOrder, fleet));
     if (uninspected.length > 0) {
-      setError(`Order assign nahi ho sakta! Pehle sabhi drones (${uninspected.map(d => d.id).join(', ')}) ka inspection / check complete karein.`);
+      setError(`Cannot assign order! Please complete the drone check for all allocated drones (${uninspected.map(d => d.id).join(', ')}) first.`);
       return;
     }
 
     if (!assignOtp || assignOtp.trim().length !== 6) {
-      setError('Dispatcher Security Authorization OTP mandatory hai. Please 6-digit OTP request karein aur enter karein.');
+      setError('Dispatcher Security Authorization OTP is required. Please request and enter the 6-digit OTP.');
       return;
     }
 
@@ -1286,8 +1287,6 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
                       </p>
                       <div className="flex items-center gap-3 text-slate-500 mt-1 min-w-0 flex-wrap">
                         <span className="truncate">Status: <strong className="text-purple-900 font-bold uppercase">{order.status}</strong></span>
-                        <span>•</span>
-                        <span className="truncate">Amount: <strong className="text-emerald-700 font-black">₹{Number(order.total_amount || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong></span>
                       </div>
                     </div>
 
@@ -1307,19 +1306,33 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
                               {order.drone_model || '700 RPAV'}
                             </span>
                           </div>
-                          {orderDrones.length > 0 ? (
-                            <div className="flex flex-wrap gap-1.5">
-                              {orderDrones.map((d) => (
-                                <span
-                                  key={d.id}
-                                  className="inline-flex items-center gap-1 text-[11px] font-mono font-bold bg-slate-100 text-slate-800 px-2 py-0.5 rounded-md border border-slate-200 shadow-2xs"
-                                >
-                                  <span className={`w-1.5 h-1.5 rounded-full ${isDroneDepotInspected(d.id, order, fleet) ? 'bg-emerald-500' : 'bg-rose-500 animate-pulse'}`}></span>
-                                  {d.id}
-                                </span>
-                              ))}
-                            </div>
-                          ) : (
+                          {orderDrones.length > 0 ? (() => {
+                            const isExpanded = Boolean(expandedDispatchDrones[order.id]);
+                            const visibleDrones = isExpanded ? orderDrones : orderDrones.slice(0, 6);
+                            const hiddenCount = orderDrones.length - visibleDrones.length;
+                            return (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {visibleDrones.map((d) => (
+                                  <span
+                                    key={d.id}
+                                    className="inline-flex items-center gap-1 text-[11px] font-mono font-bold bg-slate-100 text-slate-800 px-2 py-0.5 rounded-md border border-slate-200 shadow-2xs"
+                                  >
+                                    <span className={`w-1.5 h-1.5 rounded-full ${isDroneDepotInspected(d.id, order, fleet) ? 'bg-emerald-500' : 'bg-rose-500 animate-pulse'}`}></span>
+                                    {d.id}
+                                  </span>
+                                ))}
+                                {orderDrones.length > 6 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedDispatchDrones((prev) => ({ ...prev, [order.id]: !prev[order.id] }))}
+                                    className="text-[11px] font-bold text-[#5a00b8] bg-purple-50 hover:bg-purple-100 px-2.5 py-0.5 rounded-md border border-purple-200 cursor-pointer"
+                                  >
+                                    {isExpanded ? 'Show less' : `+${hiddenCount} more`}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })() : (
                             <p className="text-[11px] text-slate-400 font-mono">
                               Airframe: {order.drone_id || 'Auto-allocated on dispatch'}
                             </p>
@@ -2234,13 +2247,13 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
                       </span>
                     </div>
                     <p className="text-xs text-rose-800 font-medium leading-relaxed">
-                      Order dispatch karne se pehle iske sabhi allocated drones ka check / verification complete hona zaroori hai.
+                      All allocated drones must pass quality inspection before dispatching this order.
                     </p>
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {uninspected.map((d: any) => (
                         <span key={d.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-rose-300 text-rose-800 font-mono text-[11px] font-bold rounded-lg shadow-2xs">
                           <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
-                          {d.id} (Pehle Check Karo)
+                          {d.id} (Check First)
                         </span>
                       ))}
                     </div>
@@ -2455,11 +2468,11 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
                 {!isAllQcApproved ? (
                   <p className="text-[11px] text-rose-600 font-semibold flex items-center gap-1">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    <span>Pehle inspection complete karein tabhi OTP request aur dispatch allow hoga.</span>
+                    <span>Complete all drone checks first to unlock OTP request and dispatch.</span>
                   </p>
                 ) : (
                   <p className="text-[11px] text-slate-500">
-                    Order dispatch karne ke liye 6-digit Dispatcher Security OTP mandatory hai.
+                    A 6-digit Dispatcher Security OTP is required to dispatch this order.
                   </p>
                 )}
               </div>
@@ -2475,7 +2488,7 @@ export const DroneDispatchModule: React.FC<DispatchModuleProps> = ({
                 ) : !isAllQcApproved ? (
                   <span className="text-rose-600 font-bold flex items-center gap-1">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    <span>Drone Check Pending ({uninspected.length} drone baaki)</span>
+                    <span>Drone Check Pending ({uninspected.length} remaining)</span>
                   </span>
                 ) : !selectedPartnerId ? (
                   <span className="text-amber-700 font-medium">Select active delivery partner</span>

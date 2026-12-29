@@ -467,7 +467,7 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
   const handleTakePhoto = () => {
     const photoCount = mediaItems.filter((m) => m.type === 'image').length;
     if (photoCount >= 3) {
-      Alert.alert('Photo Limit Reached', 'Maximum 3 inspection photos allowed. Pehle se maujood photo remove karke nayi photo snap karein.');
+      Alert.alert('Photo Limit Reached', 'Maximum 3 inspection photos allowed. Please remove an existing photo before capturing a new one.');
       return;
     }
     openInAppCamera('photo');
@@ -476,7 +476,7 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
   const handleRecordVideo = () => {
     const videoCount = mediaItems.filter((m) => m.type === 'video').length;
     if (videoCount >= 1) {
-      Alert.alert('Video Limit Reached', 'Maximum 1 inspection video allowed. Pehle se maujood video remove karke naya video record karein.');
+      Alert.alert('Video Limit Reached', 'Maximum 1 inspection video allowed. Please remove the existing video before recording a new one.');
       return;
     }
     openInAppCamera('video');
@@ -545,11 +545,11 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
             const currentVideos = mediaItems.filter(m => m.type === 'video').length;
 
             if (isVideo && currentVideos >= 1) {
-              Alert.alert('Video Limit Reached', 'Sirf 1 video upload karne ki anumati hai.');
+              Alert.alert('Video Limit Reached', 'Only 1 video upload is allowed.');
               return;
             }
             if (!isVideo && currentPhotos >= 3) {
-              Alert.alert('Photo Limit Reached', 'Sirf upto 3 photos upload karne ki anumati hai.');
+              Alert.alert('Photo Limit Reached', 'Up to 3 photo uploads are allowed.');
               return;
             }
 
@@ -558,12 +558,12 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
 
             if (asset.fileSize && asset.fileSize > maxBytes) {
               const mb = (asset.fileSize / (1024 * 1024)).toFixed(2);
-              Alert.alert('Upload Size Limit', `${isVideo ? 'Video' : 'Photo'} upload limit (${limitLabel}) se bada hai (${mb} MB). Gallery se upload karne ke liye ${isVideo ? '5 MB se chhota video' : '2 MB se chhoti photo'} select karein.`);
+              Alert.alert('Upload Size Limit', `${isVideo ? 'Video' : 'Photo'} exceeds the upload limit (${limitLabel}, selected: ${mb} MB). Please select a ${isVideo ? 'video smaller than 5 MB' : 'photo smaller than 2 MB'}.`);
               return;
             }
             if (!isVideo && asset.base64 && (asset.base64.length * 0.75) > maxBytes) {
               const mb = ((asset.base64.length * 0.75) / (1024 * 1024)).toFixed(2);
-              Alert.alert('Upload Size Limit', `Photo upload limit (2 MB) se badi hai (${mb} MB). Gallery se 2 MB se chhoti photo select karein.`);
+              Alert.alert('Upload Size Limit', `Photo exceeds the 2 MB upload limit (${mb} MB). Please select a photo smaller than 2 MB.`);
               return;
             }
 
@@ -628,7 +628,7 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
     const targetDrone = (droneId || cleanDroneSerial || inspectedDroneId || 'DRONE').trim();
 
     if (!fieldNotes.trim()) {
-      Alert.alert('Mandatory Inspection Remarks', 'Inspection remarks enter karna mandatory hai. Agar sab theek hai to "OK Tested" likhein, ya phir koi issue hai to issue mention karein.');
+      Alert.alert('Mandatory Inspection Remarks', 'Inspection remarks are required. Enter "OK Tested" if everything looks good, or describe any issue found.');
       return;
     }
 
@@ -957,7 +957,7 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
         <View style={styles.card}>
           <Text style={styles.sectionHeading}>Overall Airframe Condition Verdict</Text>
           <Text style={styles.sectionSubtitle}>
-            UAV condition select karein. Tick-untick ki zaroorat nahi hai, seedha verdict select karein:
+            Select the drone condition verdict directly:
           </Text>
 
           <View style={styles.verdictRow}>
@@ -1175,7 +1175,7 @@ export const InspectionScreen: React.FC<InspectionScreenProps> = ({
             </View>
           </View>
           <Text style={styles.sectionSubtitle}>
-            Agar koi issue hai to issue likhein, warna &quot;OK Tested&quot; jaisa likhein. Quick chip tap karke bhi autofill kar sakte hain:
+            Describe any issue found, or type &quot;OK Tested&quot;. You can also tap a quick chip below:
           </Text>
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>

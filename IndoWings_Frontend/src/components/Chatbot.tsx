@@ -45,7 +45,7 @@ const SUGGESTED_TOPICS = [
   {
     icon: Search,
     label: 'I lost my Order ID — Help me find it',
-    query: 'order id dedo',
+    query: 'Find my Order ID',
     desc: '3-step recovery using Name, Phone & Booking Date'
   },
   {
@@ -227,7 +227,7 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
 
   const STARTER_CHIPS = [
     { label: 'Track my drone order', query: 'Track my delivery order' },
-    { label: 'Find my Order ID', query: 'order id dedo' },
+    { label: 'Find my Order ID', query: 'Find my Order ID' },
     { label: '700RPAV specs & range', query: 'Tell me about 700RPAV specs' },
     { label: 'How does drone check work?', query: 'How does Depot QC & QR inspection work?' },
     { label: 'Multi-truck trip split', query: 'How does multi-truck Team Lead trip split work?' },
@@ -601,7 +601,7 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
       if (trackKeywords.some((kw) => lower.includes(kw)) && clean.length < 60) {
         addMessage({
           sender: 'bot',
-          text: `To track your live delivery:\n\n1. If you have your Order ID, type it directly (e.g. **IW-20261007-XXXX**).\n2. If you don't have your Order ID, type "order id dedo" or "Find my Order ID" to look it up using your Name & Phone.`
+          text: `To track your live delivery:\n\n1. If you have your Order ID, type it directly (e.g. **IW-20261007-XXXX**).\n2. If you don't have your Order ID, type "Find my Order ID" to look it up using your Name & Phone.`
         });
         setLoading(false);
         return;
@@ -699,7 +699,7 @@ export const Chatbot: React.FC<ChatbotProps> = ({ onNavigate }) => {
 
       addMessage({
         sender: 'bot',
-        text: 'I can assist you with:\n\n• Track Order: Type your Order ID (e.g. IW-20261007-4BB5E1)\n• Lost Order ID: Type "order id dedo" or "Find my Order ID"\n• 700RPAV Specs: Type "Drone specs"\n• Hardware Fixes: Type "Fix guide" or "Weather hold"\n• How to Book: Type "How to book"\n• Support Team: Type "Support contact"'
+        text: 'I can assist you with:\n\n• Track Order: Type your Order ID (e.g. IW-20261007-4BB5E1)\n• Lost Order ID: Type "Find my Order ID"\n• 700RPAV Specs: Type "Drone specs"\n• Hardware Fixes: Type "Fix guide" or "Weather hold"\n• How to Book: Type "How to book"\n• Support Team: Type "Support contact"'
       });
     } catch (err: any) {
       addMessage({

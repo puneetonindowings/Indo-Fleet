@@ -52,7 +52,7 @@ export const PilotInspectionModal: React.FC<PilotInspectionModalProps> = ({
     }
 
     if (!fieldNotes.trim()) {
-      Alert.alert('Mandatory Remarks Required', 'Inspection remarks enter karna mandatory hai. Agar sab theek hai to "OK Tested" likhein, ya issue mention karein.');
+      Alert.alert('Mandatory Remarks Required', 'Inspection remarks are required. Enter "OK Tested" if everything looks good, or describe any issue found.');
       return;
     }
 

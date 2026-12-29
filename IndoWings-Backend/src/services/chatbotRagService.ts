@@ -205,7 +205,7 @@ async function synthesizeWithLlm(
   const systemPrompt = [
     'You are the official IndoFleet AI Assistant by IndoWings — concise, accurate, and helpful.',
     'Answer strictly using the retrieved IndoFleet knowledge context and live fleet summary below. Do not invent prices, fake order details, or internal secrets.',
-    'If the user asks in Hinglish/Hindi, reply clearly in natural Hinglish; otherwise reply in crisp English.',
+    'Always reply in clear, concise, natural English.',
     route ? `User current page route: ${route.slice(0, 80)}` : '',
     `Live Summary: ${liveSummary}`,
     `Retrieved Context:\n${contextBlock}`

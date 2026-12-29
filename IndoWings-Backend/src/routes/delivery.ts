@@ -5183,7 +5183,7 @@ router.post('/orders/:id/assign-pilot-request-otp', async (req, res) => {
   if (!qcCheck.passed) {
     res.status(400).json({
       success: false,
-      error: `Order #${order.order_number || order.id} assign nahi ho sakta! Sabhi drones ka Depot QC Inspection (by Admin / Fleet Manager / Dispatcher) complete hona zaroori hai. Pending airframes: ${qcCheck.uninspectedDrones.join(', ')}. Pehle inspection karo!`
+      error: `Order #${order.order_number || order.id} cannot be assigned yet. All drones must pass Depot QC Inspection first. Pending units: ${qcCheck.uninspectedDrones.join(', ')}.`
     });
     return;
   }
@@ -5231,7 +5231,7 @@ router.post('/orders/:id/assign-pilot', async (req, res) => {
     if (!qcCheck.passed) {
       res.status(400).json({
         success: false,
-        error: `Order #${order.order_number || order.id} assign nahi ho sakta! Is order ke sabhi drones ka Depot QC Inspection (by Admin / Fleet Manager / Dispatcher) complete hona mandatory hai. Abhi in airframes ka inspection baaki hai: ${qcCheck.uninspectedDrones.join(', ')}. Pehle inspection karo!`
+        error: `Order #${order.order_number || order.id} cannot be assigned yet. Depot QC Inspection is required for all drones in this order. Pending units: ${qcCheck.uninspectedDrones.join(', ')}.`
       });
       return;
     }
@@ -5239,7 +5239,7 @@ router.post('/orders/:id/assign-pilot', async (req, res) => {
     if (!otp || typeof otp !== 'string' || !otp.trim()) {
       res.status(400).json({
         success: false,
-        error: 'Order dispatch/assign karne ke liye Dispatcher Security OTP mandatory hai. Please 6-digit OTP request karein aur enter karein.'
+        error: 'Dispatcher Security OTP is required to assign or dispatch this order. Please request and enter the 6-digit OTP.'
       });
       return;
     }
@@ -5261,7 +5261,7 @@ router.post('/orders/:id/assign-pilot', async (req, res) => {
     if (!verifyRes.valid) {
       res.status(400).json({
         success: false,
-        error: verifyRes.reason || 'Invalid ya expired assignment authorization OTP. Naya OTP mangwayein aur retry karein.'
+        error: verifyRes.reason || 'Invalid or expired assignment authorization OTP. Please request a new OTP and try again.'
       });
       return;
     }

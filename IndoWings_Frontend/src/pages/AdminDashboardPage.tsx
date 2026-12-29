@@ -168,6 +168,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
   const [inventoryOtpSent, setInventoryOtpSent] = useState(false);
   const [inventoryOtp, setInventoryOtp] = useState('');
   const [inventoryOtpChannel] = useState<'email'>('email');
+  const [expandedHistoryDrones, setExpandedHistoryDrones] = useState<Record<string, boolean>>({});
 
   const [provName, setProvName] = useState('');
   const [provEmail, setProvEmail] = useState('');
@@ -1349,13 +1350,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                       <h3 className="text-base font-bold text-slate-900">Live Outbound Drone Shipments to Clients</h3>
                       <p className="text-xs text-slate-500 mt-0.5">Tracking manufactured UAV units dispatched to enterprise, defense &amp; agriculture clients</p>
                     </div>
-                    <button
-                      onClick={() => setShowDispatchModal(true)}
-                      className="px-3.5 py-1.5 rounded-xl bg-[#5a00b8] hover:bg-[#2e0066] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Dispatch Drones to Client</span>
-                    </button>
                   </div>
 
                   <div className="overflow-x-auto">
@@ -1382,9 +1376,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                             <td className="py-3 px-4 font-semibold text-slate-900">{o.drones_shipped || o.package_type || 'UAV Hardware Consignment'}</td>
                             <td className="py-3 px-4 text-slate-600 truncate max-w-[200px]">{o.destination_address || o.drop_address || 'Client Facility'}</td>
                             <td className="py-3 px-4 text-slate-500 font-medium">{o.carrier || 'IndoFleet Fleet Van'}</td>
-                            <td className="py-3 px-4">
+                            <td className="py-3 px-4 whitespace-nowrap">
                               <span
-                                className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
+                                className={`inline-block whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
                                   o.status === 'delivered'
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : o.status === 'cancelled'
@@ -1463,7 +1457,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                         {orders.length === 0 && (
                           <tr>
                             <td colSpan={7} className="py-8 text-center text-slate-400">
-                              No drone shipments dispatched yet. Click "Dispatch Drones to Client" to ship UAVs.
+                              No drone shipments created yet.
                             </td>
                           </tr>
                         )}
@@ -1646,14 +1640,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                           Email Delivery Error: {provisioningSuccess.email}
                         </div>
                         <p className="text-rose-700 leading-relaxed">
-                          Server credentials email deliver nahi kar paya to <strong>{provisioningSuccess.email}</strong>.
+                          Server could not deliver credentials email to <strong>{provisioningSuccess.email}</strong>.
                           <br />
                           <span className="font-mono text-[11px] bg-rose-100/70 px-1.5 py-0.5 rounded text-rose-900 inline-block mt-1">
                             Error: {provisioningSuccess.emailError || 'SMTP Delivery Failed or Connection Refused'}
                           </span>
                         </p>
                         <p className="text-rose-600 font-medium pt-1">
-                          Aap credentials neeche se copy karke directly user ko share kar sakte hain, ya niche "Retry Sending Email" dabayein.
+                          You can copy the credentials below to share them directly with the user, or click "Retry Sending Email" below.
                         </p>
                       </div>
                     )}
@@ -2507,28 +2501,42 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                                           {orderDrones.length > 0 ? `${orderDrones.length} Unit${orderDrones.length > 1 ? 's' : ''}` : `${o.units_count || 1} Unit`}
                                         </span>
                                       </div>
-                                      {orderDrones.length > 0 && (
-                                        <div className="flex flex-wrap gap-1 pt-0.5">
-                                          {orderDrones.map((d) => (
-                                            <span
-                                              key={d.id}
-                                              className="text-[10px] font-mono font-bold bg-slate-100 hover:bg-purple-100 text-slate-800 hover:text-purple-900 px-1.5 py-0.5 rounded border border-slate-200 transition-colors shadow-2xs"
-                                              title={`Model: ${d.model_name || d.model || '700 RPAV'}`}
-                                            >
-                                              {d.id}
-                                            </span>
-                                          ))}
-                                        </div>
-                                      )}
+                                      {orderDrones.length > 0 && (() => {
+                                        const isExpanded = Boolean(expandedHistoryDrones[o.id]);
+                                        const visibleDrones = isExpanded ? orderDrones : orderDrones.slice(0, 6);
+                                        const hiddenCount = orderDrones.length - visibleDrones.length;
+                                        return (
+                                          <div className="flex flex-wrap items-center gap-1 pt-0.5 max-w-[340px]">
+                                            {visibleDrones.map((d) => (
+                                              <span
+                                                key={d.id}
+                                                className="text-[10px] font-mono font-bold bg-slate-100 hover:bg-purple-100 text-slate-800 hover:text-purple-900 px-1.5 py-0.5 rounded border border-slate-200 transition-colors shadow-2xs whitespace-nowrap"
+                                                title={`Model: ${d.model_name || d.model || '700 RPAV'}`}
+                                              >
+                                                {d.id}
+                                              </span>
+                                            ))}
+                                            {orderDrones.length > 6 && (
+                                              <button
+                                                type="button"
+                                                onClick={() => setExpandedHistoryDrones((prev) => ({ ...prev, [o.id]: !prev[o.id] }))}
+                                                className="text-[10px] font-bold text-[#5a00b8] bg-purple-50 hover:bg-purple-100 px-2 py-0.5 rounded border border-purple-200 cursor-pointer whitespace-nowrap"
+                                              >
+                                                {isExpanded ? 'Show less' : `+${hiddenCount} more`}
+                                              </button>
+                                            )}
+                                          </div>
+                                        );
+                                      })()}
                                     </div>
                                   );
                                 })()}
                               </td>
                             <td className="py-3 px-4 text-slate-600 truncate max-w-[200px]">{o.destination_address || o.drop_address}</td>
                             <td className="py-3 px-4 text-slate-500 font-medium">{o.carrier || 'IndoFleet Fleet Van'}</td>
-                            <td className="py-3 px-4">
+                            <td className="py-3 px-4 whitespace-nowrap">
                               <span
-                                className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
+                                className={`inline-block whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
                                   o.status === 'delivered'
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : o.status === 'cancelled'
@@ -2555,13 +2563,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                                           : o.status}
                               </span>
                             </td>
-                            <td className="py-3 px-4 text-right">
-                              <div className="flex items-center justify-end gap-1.5">
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="flex items-center justify-end gap-1.5 flex-nowrap">
                                 <button
                                   type="button"
                                   onClick={() => handleDownloadOrderZip(o)}
                                   disabled={orderDownloadingZipId === o.id}
-                                  className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs cursor-pointer flex items-center gap-1 shadow-2xs transition-all disabled:opacity-50"
+                                  className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs cursor-pointer flex items-center gap-1 shadow-2xs transition-all disabled:opacity-50 whitespace-nowrap shrink-0"
                                   title="Download all drone QR codes for this order as ZIP"
                                 >
                                   {orderDownloadingZipId === o.id ? (
@@ -2573,10 +2581,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({ currentUser,
                                 </button>
                                 <button
                                   onClick={() => setAdminTrackingOrder(o)}
-                                  className="px-3 py-1.5 rounded-xl bg-purple-50 text-[#5a00b8] hover:bg-purple-100 font-bold text-xs border border-purple-200 cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                                  className="px-3 py-1.5 rounded-xl bg-purple-50 text-[#5a00b8] hover:bg-purple-100 font-bold text-xs border border-purple-200 cursor-pointer flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0"
                                 >
                                   <Radio className="w-3.5 h-3.5 text-purple-600 animate-pulse" />
-                                  <span>Track Flight &rarr;</span>
+                                  <span>Track &rarr;</span>
                                 </button>
                               </div>
                             </td>
